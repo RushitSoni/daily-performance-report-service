@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily Performance Report</title>
+<style>
+body{margin:0;background:#eef2f7;color:#1f2933;font:15px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:16px}
+header{background:#14285a;color:#fff;padding:20px;border-radius:10px}h1{margin:0 0 12px;font-size:24px}
+select,button{font:inherit;padding:7px 10px;margin:0 6px 6px 0;border-radius:6px;border:1px solid #cbd5e1}
+button{background:#1d4ed8;color:#fff;border:0;cursor:pointer}button:disabled{opacity:.5}
+section{background:#fff;border:1px solid #d8dee8;border-radius:10px;padding:16px;margin-top:12px;overflow-x:auto}
+h2{margin:0 0 8px;font-size:17px}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
+.bar{height:10px;background:#1d4ed8;border-radius:5px;min-width:2px}.peak{background:#15803d}.low{background:#b91c1c}
+.note{color:#475569;margin:8px 0 0}
+#pdf{background:#fff;color:#14285a}
+#load{width:42px;height:42px;margin:48px auto;border:4px solid #cbd5e1;border-top-color:#1d4ed8;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+[hidden]{display:none!important}
+@page{margin:12mm}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}main{max-width:none;padding:0}
+select,button,#msg,#load{display:none!important}section{break-inside:avoid}}
+</style>
+<main><header><h1>Daily Performance Report</h1>
+<select id="emp" aria-label="Employee"></select><select id="day" aria-label="Date"></select><button id="go">Generate</button><button id="pdf" hidden>Download PDF</button>
+<div id="msg" role="status"></div></header><div id="load" role="status" aria-label="Loading report" hidden></div><div id="out"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hm=m=>m==null?'—':(m>=60?Math.floor(m/60)+'h ':'')+Math.round(m%60)+'m';
+const table=(h,rows)=>rows.length?`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`:'<p>None.</p>';
+const sec=(title,body,slot)=>`<section><h2>${title}</h2>${body}${slot?`<p class="note" data-t="${slot}"></p>`:''}</section>`;
+async function api(url,body){const r=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'Request failed');return d}
+function render(r){
+ const k=r.key_metrics,p=r.progress,dur=['active','idle'];
+ const val=(n,v)=>v==null?'—':dur.includes(n)?hm(v):n=='late'?v+' min':v+'%';
+ const chg=(n,v)=>v==null?'—':(v>0?'▲ ':v<0?'▼ ':'')+val(n,Math.abs(v));
+ const ranks=r.rank?table(['Period','Rank','Score'],['week','month'].filter(x=>r.rank[x]).map(x=>[x,`${r.rank[x].rank} of ${r.rank[x].of}`,r.rank[x].score+'%'])):'<p>Unavailable.</p>';
+ $('out').innerHTML=sec(`${esc(r.employee)}, ${esc(r.date)}`,'','summary')
+ +sec('Key metrics',table(['Metric','Today','7-day average','Change'],['active','attendance','idle','productivity','focus','late'].map(n=>[n,val(n,k[n].today),val(n,k[n].avg_7),chg(n,k[n].change)]))+`<p>Arrived ${k.arrival}, left ${k.leaving}. Idle after break: ${hm(k.idle_after_break_min)}.</p>`,'metrics_note')
+ +sec('Progress and punctuality',table(['Period','Worked','Expected','Late days','Short days'],['week','month'].map(x=>[x,hm(p[x].worked_min),hm(p[x].expected_min),p[x].late_days,p[x].short_days])))
+ +sec('Your rank',ranks)
+ +sec('Your day',table(['Project','Task','Priority','Status','Due','Time'],r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(t.priority),esc(t.status),esc(t.due),hm(t.min)]))+table(['From','To','Type','Time'],r.your_day.timeline.map(t=>[t.start,t.end,t.type,hm(t.min)]))+'<p id="themes"></p>','day_note')
+ +sec('Top activities',table(['App','Category','Time','Share'],r.top_activities.apps.map(a=>[esc(a.app),`<span data-app="${esc(a.app)}">${esc(a.category)}</span>`,hm(a.min),a.share+'%']))+`<p>${Object.entries(r.top_activities.categories).map(([c,m])=>esc(c)+': '+hm(m)).join(', ')}</p>`)
+ +sec('AI tool usage',table(['Tool','Time'],Object.entries(r.ai_usage.tools).map(([a,m])=>[esc(a),hm(m)])),'apps_note')
+ +sec('Idle time',`<p>Total ${hm(r.idle.total_min)} in ${r.idle.intervals} blocks.</p>`+table(['Start','End','Duration'],r.idle.top_3.map(b=>[b.start,b.end,hm(b.min)])),'idle_note')
+ +sec('Peak and low hours',table(['Hour','Activity','',''],r.hours.map(h=>[h.hour+':00',`<div class="bar ${h.level}" style="width:${h.pct*2}px"></div>`,h.pct+'% ('+h.active_min+'m)',h.level])),'hours_note')
+ +sec('Break tip','','break_tip')
+ +sec('Overdue and upcoming tasks',table(['Task','Priority','Due','State'],r.tasks_due.map(t=>[esc(t.task),esc(t.priority),esc(t.due),t.days_left==null?'No date':t.days_left<0?`Overdue ${-t.days_left} days`:`Due in ${t.days_left} days`])),'tasks_note')
+ +sec('Alerts',table(['Alert','Value','Limit'],r.alerts.map(a=>[a.type.replaceAll('_',' '),a.value_min!=null?a.value_min+' min':a.hours.map(h=>h+':00').join(', '),a.limit_min!=null?a.limit_min+' min':'—'])),'alerts_note')
+ +sec('Closing notes',['strengths','improve','action'].map(x=>`<p><b>${{strengths:'Strengths',improve:'Needs improvement',action:'Recommended action'}[x]}:</b> <span data-t="${x}"></span></p>`).join('')+`<p>Active time ${hm(r.trend.active_min)}; previous day ${hm(r.trend.previous_day_min)}; average of ${r.trend.days_in_average} days ${hm(r.trend.average_min)}.</p>`)}
+async function loadDates(){$('day').innerHTML=(await api(`/employees/${$('emp').value}/dates`)).map(d=>`<option>${d}</option>`).join('')}
+const fail=e=>$('msg').textContent=e.message;
+const clear=()=>{$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
+$('emp').onchange=()=>{clear();loadDates().catch(fail)};
+$('day').onchange=clear;
+$('pdf').onclick=()=>window.print();
+const lock=on=>['emp','day','go'].forEach(i=>$(i).disabled=on);
+$('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').value};clear();lock(true);$('load').hidden=false;$('out').hidden=true;
+ try{const r=await api('/reports',body);if(r.status!='ok'){$('msg').textContent=r.status;return}
+  const t=await api('/reports/text',body);
+  render(r);
+  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t.text[e.dataset.t]||'');
+  document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c)e.textContent=c+' (suggested)'});
+  if(t.themes.length)$('themes').textContent='Work themes: '+t.themes.join(', ');
+  document.title=`Report - ${r.employee} - ${r.date}`;$('out').hidden=false;$('pdf').hidden=false}
+ catch(e){clear();fail(e)}finally{$('load').hidden=true;lock(false)}};
+api('/employees').then(l=>{$('emp').innerHTML=l.map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('');return loadDates()}).catch(fail);
+</script></html>
