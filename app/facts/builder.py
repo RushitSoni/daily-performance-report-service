@@ -1,4 +1,6 @@
 """Small, pre-formatted facts for the model, so it copies and never calculates."""
+import re
+from collections import defaultdict
 def hm(m):
     if m is None: return None
     h, m = divmod(abs(int(m)), 60)
@@ -14,9 +16,15 @@ def build_facts(r):
         "name": r["employee"], "date": str(r["date"]), "arrival": k["arrival"], "leaving": k["leaving"],
         "expected": hm(k["expected_min"]), "metrics": metrics,
         "tasks": [{"task": t["task"], "priority": t["priority"], "time": hm(t["min"])} for t in r["your_day"]["tasks"][:5]],
-        "apps": [{"app": a["app"], "time": hm(a["min"])} for a in r["top_activities"]["apps"][:6]],
+        "apps": [{"app": a["app"], "time": hm(a["min"]), "usual": hm(a["avg_min"])} for a in r["top_activities"]["apps"][:6]],
+        "ai": {"total": hm(r["ai_usage"]["total_min"]), "usual": hm(r["ai_usage"]["avg_min"]),
+               "share_of_active": f'{r["ai_usage"]["share"]}%', "tools": {a: hm(m) for a, m in r["ai_usage"]["tools"].items()}},
+        "idle_pattern": idle_pattern(r["idle"]["blocks"]),
         "ai_time": hm(r["ai_usage"]["total_min"]),
-        "idle_blocks": [{"from": b["start"], "to": b["end"], "time": hm(b["min"])} for b in r["idle"]["top_3"]],
+        "idle_blocks": [{"from": b["start"], "to": b["end"], "time": hm(b["min"]),
+                         "type": b["kind"] or "idle", "idle_part": hm(b["idle_min"])} for b in r["idle"]["top_3"]],
+        "breaks": {"lunch": hm(r["idle"]["lunch_min"]), "tea": hm(r["idle"]["tea_min"]),
+                   "idle_after_break": hm(r["idle"]["after_break_min"])},
         "hours": [{"hour": f'{h["hour"]}:00', "active": f'{h["pct"]}%', "level": h["level"]} for h in r["hours"]],
         "due": [{"task": t["task"], "priority": t["priority"], "due": str(t["due"] or "no date")} for t in r["tasks_due"][:5]],
         "alerts": r["alerts"],
@@ -94,7 +102,7 @@ def metric_rows(r, targets):
     for name, key in (("Productivity", "productivity"), ("Focus", "focus")):
         add(name, k[key]["today"], k[key]["avg_7"], targets[key], pct, True, pct)
     add("Efficiency", v["efficiency"], a["efficiency"], targets["efficiency"], pct, True, pct)
-    add("Idle Time", k["idle"]["today"], k["idle"]["avg_7"], lim["brk"] + lim["idle"], mins_, False, mins_)
+    add("Idle Time", k["idle"]["today"], k["idle"]["avg_7"], k["idle"]["today"] - k["idle_after_break_min"] + lim["idle"], mins_, False, mins_)
     full = [h for h in r["hours"] if h["available_min"] >= 60] or r["hours"]
     best = max(full, key=lambda h: h["pct"])
     add("Peak Hour", best["pct"], None, lim["peak"], pct, True, pct, goal=f'≥ {lim["peak"]}%',
@@ -143,3 +151,82 @@ def rank_summary(r, target):
         side = "above" if t["score"] > t["average"] else "below" if t["score"] < t["average"] else "level with"
         verdict += f' This is {side} the group average of {t["average"]}%.'
     return dict(badge=badge, tone=tone, verdict=verdict, target=target)
+
+
+def day_line(r):
+    """Longest work stretch, then the breaks and other idle time."""
+    k, gaps = r["key_metrics"], r["your_day"]["timeline"]
+    to_min = lambda t: int(t[:2]) * 60 + int(t[3:])
+    edges = [k["arrival"]] + [t for g in gaps for t in (g["start"], g["end"])] + [k["leaving"]]
+    a, z = max(zip(edges[::2], edges[1::2]), key=lambda x: to_min(x[1]) - to_min(x[0]))
+    i = r["idle"]
+    return (f'Longest work stretch: {a} to {z} ({hm(to_min(z) - to_min(a))}). '
+            f'Lunch {hm(i["lunch_min"])}, tea {hm(i["tea_min"])}, other idle {hm(i["after_break_min"])}.')
+
+def activities_line(r):
+    """The app that moved most against its 7-day average."""
+    apps = [a for a in r["top_activities"]["apps"] if a["avg_min"] is not None]
+    if not apps: return "No earlier days to compare with yet."
+    a = max(apps, key=lambda x: abs(x["min"] - x["avg_min"]))
+    diff = a["min"] - a["avg_min"]
+    if not diff: return "Time in the top apps matched the 7-day average."
+    return f'Biggest change: {a["app"]} was {hm(diff)} {"above" if diff > 0 else "below"} its 7-day average.'
+
+STOP = set("a an and the to of in on at is was were are be this that it with for which by as".split())
+
+def drop_repeats(note, said):
+    """Removes model sentences that restate a number or most of the words already on the page."""
+    nums = lambda t: set(re.findall(r"\d+(?::\d+)?(?:\.\d+)?", t.replace("7-day", "")))
+    words = lambda t: set(re.findall(r"[a-z]+", t.lower())) - STOP
+    used_nums, used_words = nums(" ".join(said)), words(" ".join(said))
+    keep = []
+    for x in re.split(r"(?<=[.!?])\s+", note.strip()):
+        w = words(x)
+        if x and not nums(x) & used_nums and not (w and len(w & used_words) / len(w) >= 0.6):
+            keep.append(x); used_words |= w
+    return " ".join(keep)
+
+def idle_pattern(blocks):
+    """Clustered when every block starts within 2 hours, otherwise Scattered."""
+    blocks = [x for x in blocks if x["idle_min"]]
+    if not blocks: return "—"
+    starts = [int(x["start"][:2]) * 60 + int(x["start"][3:]) for x in blocks]
+    return "Clustered" if max(starts) - min(starts) <= 120 else "Scattered"
+
+def idle_line(r):
+    """The part of the day that held the most idle time."""
+    part = defaultdict(int)
+    for x in [x for x in r["idle"]["blocks"] if x["idle_min"]]:
+        h = int(x["start"][:2])
+        part["before 12:00" if h < 12 else "between 12:00 and 16:00" if h < 16 else "after 16:00"] += x["idle_min"]
+    if not part: return "No idle time outside breaks."
+    return f"Most idle time fell {max(part, key=part.get)}."
+
+def ai_line(r):
+    a = r["ai_usage"]
+    if not a["tools"]: return "No AI tool use recorded today."
+    usual = "" if a["avg_min"] is None else f' (7-day average: {hm(a["avg_min"])})'
+    share = f'{a["share"]}%' if a["share"] else "under 1%"
+    return f'AI tools: {hm(a["total_min"])}, {share} of active time{usual}.'
+
+def against_usual(label, today, usual):
+    if usual is None: return f"No earlier days to compare {label} with."
+    diff = round(today - usual)
+    if not diff: return f"{label} matched the 7-day average."
+    return f'{label} was {hm(diff)} {"above" if diff > 0 else "below"} the 7-day average.'
+
+def ai_only(note, tools, other_apps):
+    """Keeps model sentences that are about AI tools and name no other app."""
+    about = re.compile("|".join([r"\bAI\b"] + [re.escape(t) for t in tools]), re.I)
+    return " ".join(x for x in re.split(r"(?<=[.!?])\s+", note.strip())
+                    if about.search(x) and not any(a.lower() in x.lower() for a in other_apps))
+
+def classify(apps, suggested):
+    """Applies the model's choice to unclassified apps and returns (chosen, category minutes)."""
+    pick = {str(k).lower(): v for k, v in suggested.items()}
+    chosen, total = {}, defaultdict(float)
+    for a in apps:
+        v = str(pick.get(a["app"].lower(), "")).replace(" (AI)", "")
+        if a["category"] == "Unclassified" and v in ("Work", "Non-work"): a["category"] = chosen[a["app"]] = v
+        total[a["category"]] += a["sec"]
+    return chosen, {k: round(v / 60) for k, v in total.items()}

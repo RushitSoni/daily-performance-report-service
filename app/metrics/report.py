@@ -6,6 +6,7 @@ from app.data import queries as q
 
 # Defaults only; build() replaces them with the database settings.
 BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN = 60, 1, 30, 60, 30
+LUNCH_MIN, TEA_MIN = 45, 15
 AI = re.compile(r"chat ?gpt|claude|gemini|copilot|perplexity", re.I)
 
 def is_idle(r): return (r["details"] or "").startswith("Idle (app)")
@@ -45,9 +46,9 @@ def productivity(rows):
     return min(100, round(sum(r["inputs"] for r in rows) / span_min / 50 * 100))
 
 def rankings(c, user, day, week, month):
-    """Position among everyone active on the report date, so the total is the same in each period."""
+    """Position among everyone active in the period: that day, that week so far, or that month so far."""
     rows = defaultdict(list)
-    for r in q.activity_of_active(c, day, min(week, month)): rows[(r["user_id"], r["date"])].append(r)
+    for r in q.activity_all(c, min(week, month), day): rows[(r["user_id"], r["date"])].append(r)
     out = {}
     for period, start in (("today", day), ("week", week), ("month", month)):
         daily = defaultdict(list)
@@ -59,6 +60,19 @@ def rankings(c, user, day, week, month):
                            average=round(sum(score.values()) / len(score), 1), highest=max(score.values()))
     return out
 
+def find_breaks(gaps):
+    """{gap index: (kind, break seconds)}. Lunch: longest gap of 20+ minutes starting 12:00-16:00.
+    Tea: longest gap starting from 16:00. Time over the allowance stays idle."""
+    length = lambda i: (gaps[i][1] - gaps[i][0]).total_seconds()
+    out = {}
+    lunch = [i for i, g in enumerate(gaps) if 12 <= g[0].hour < 16 and length(i) >= 20 * 60]
+    tea = [i for i, g in enumerate(gaps) if g[0].hour >= 16]
+    for kind, found, allowed in (("lunch", lunch, LUNCH_MIN), ("tea", tea, TEA_MIN)):
+        if found:
+            i = max(found, key=length)
+            out[i] = (kind, min(length(i), allowed * 60))
+    return out
+
 def day_figures(rows, start_at, end_at, idle_min):
     p = pieces(rows)
     if not p: return None
@@ -66,6 +80,7 @@ def day_figures(rows, start_at, end_at, idle_min):
     gaps = [(a[1], b[0]) for a, b in zip(p, p[1:]) if (b[0] - a[1]).total_seconds() >= idle_min * 60]
     idle = sum((e - s).total_seconds() for s, e in gaps)
     day = first.date()
+    breaks = find_breaks(gaps)
     expected = (datetime.combine(day, time()) + end_at - (datetime.combine(day, time()) + start_at)).total_seconds() - BREAK_MIN * 60
     late = (first - (datetime.combine(day, time()) + start_at)).total_seconds() / 60
     by_task = group(p, lambda r: r["task_id"])
@@ -76,7 +91,7 @@ def day_figures(rows, start_at, end_at, idle_min):
         focus=round(100 * by_task[0][1] / active, 1),
         efficiency=round(min(100, sum(r.get("typed", 0) for r in rows) / (active / 60) / 50 * 100), 1),
         arrive_min=first.hour * 60 + first.minute, leave_min=last.hour * 60 + last.minute,
-        after_break=max(0, mins(idle) - BREAK_MIN),
+        breaks=breaks, after_break=mins(idle - sum(s for _, s in breaks.values())),
         shift_start=int(start_at.total_seconds() // 60), shift_end=int(end_at.total_seconds() // 60))
 
 def hours(f):
@@ -103,9 +118,11 @@ def safe(fn):
 def build(c, user, day, categories=None):
     cats = categories or {}
     st, me = q.settings(c), q.member(c, user)
-    global BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN
+    global BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN, LUNCH_MIN, TEA_MIN
     idle_min = st["idle_time"] or 2
-    BREAK_MIN = sum(b["minutes"] for b in json.loads(st["breaks"] or "[]")) or 60
+    allowed = {("tea" if "tea" in b["name"].lower() else "lunch"): b["minutes"] for b in json.loads(st["breaks"] or "[]")}
+    LUNCH_MIN, TEA_MIN = allowed.get("lunch", 45), allowed.get("tea", 15)
+    BREAK_MIN = LUNCH_MIN + TEA_MIN
     GRACE_MIN = st["grace_time"] if st["grace_time"] is not None else 1
     LOW, PEAK = st["activity_threshold_low"] or 30, st["activity_threshold_high"] or 60
     IDLE_LIMIT_MIN = q.idle_limit(c)
@@ -140,8 +157,12 @@ def build(c, user, day, categories=None):
                           change=None if usual is None or today is None else round(today - usual, 1))
 
     apps = group(f["pieces"], lambda r: app_name(r["details"]))
+    past_apps = [dict(group(x["pieces"], lambda r: app_name(r["details"]))) for x in past]
+    usual_min = lambda a: mins(sum(d.get(a, 0) for d in past_apps) / len(past_apps)) if past_apps else None
+    category = lambda a: cats.get(a.lower(), "Unclassified").replace(" (AI)", "")
+    ai_secs = lambda x: secs([p for p in x["pieces"] if AI.search(p[2]["details"] or "")])
     cat_total = defaultdict(float)
-    for a, s in apps: cat_total[cats.get(a.lower(), "Unclassified")] += s
+    for a, s in apps: cat_total[category(a)] += s
     ai = group([x for x in f["pieces"] if AI.search(x[2]["details"] or "")], lambda r: AI.search(r["details"]).group(0))
 
     def period(start):
@@ -152,8 +173,12 @@ def build(c, user, day, categories=None):
                     short_days=sum(1 for x in ds if x["active"] < x["expected"]))
 
     hrs = hours(f)
-    lunch = [g for g in f["gaps"] if 12 <= g[0].hour < 15 and (g[1] - g[0]).total_seconds() >= 1200]
-    lunch = max(lunch, key=lambda g: g[1] - g[0]) if lunch else None
+    blocks = []
+    for i, (a, b) in enumerate(f["gaps"]):
+        kind, used = f["breaks"].get(i, (None, 0))
+        length = (b - a).total_seconds()
+        blocks.append(dict(start=clock(a), end=clock(b), min=mins(length), kind=kind,
+                           break_min=mins(used), idle_min=mins(length - used)))
     low_by_hour = defaultdict(list)
     for x in list(hist.values())[:-1]:
         for h in hours(x):
@@ -165,7 +190,7 @@ def build(c, user, day, categories=None):
         if left is None or left <= 7:
             upcoming.append(dict(task=t["task_title"], priority=t["priority"], due=t["target_date"], days_left=left))
 
-    after_break = max(0, mins(f["idle"]) - BREAK_MIN)
+    after_break = f["after_break"]
     alerts = []
     if f["late"]: alerts.append(dict(type="late_start", value_min=f["late"], limit_min=GRACE_MIN, this_week=period(week)["late_days"]))
     if after_break > IDLE_LIMIT_MIN: alerts.append(dict(type="idle_after_break", value_min=after_break, limit_min=IDLE_LIMIT_MIN))
@@ -183,7 +208,7 @@ def build(c, user, day, categories=None):
     main_apps = group([x for x in f["pieces"] if x[2]["task_id"] == main_task], lambda r: app_name(r["details"]))[:3]
     return dict(
         employee=name, date=day, status="ok",
-        limits=dict(low=LOW, peak=PEAK, idle=IDLE_LIMIT_MIN, brk=BREAK_MIN, grace=GRACE_MIN),
+        limits=dict(low=LOW, peak=PEAK, idle=IDLE_LIMIT_MIN, brk=BREAK_MIN, lunch=LUNCH_MIN, tea=TEA_MIN, grace=GRACE_MIN),
         day_values={x: f[x] for x in ("efficiency", "arrive_min", "leave_min", "shift_start", "shift_end")},
         averages={x: avg(past, x) for x in ("efficiency", "arrive_min", "leave_min", "after_break")},
         month_days=[dict(date=str(d), worked_min=mins(x["active"]), expected_min=mins(x["expected"]), late_min=x["late"])
@@ -195,16 +220,20 @@ def build(c, user, day, categories=None):
         progress=dict(week=period(week), month=period(month)),
         rank=safe(lambda: rankings(c, user, day, week, month)),
         your_day=dict(
-            timeline=[dict(type="break" if g == lunch else "idle", start=clock(g[0]), end=clock(g[1]), min=mins((g[1]-g[0]).total_seconds())) for g in f["gaps"]],
+            timeline=blocks,
             tasks=[dict(task=tasks.get(i, {}).get("task_title", "No task selected"), project=tasks.get(i, {}).get("project_name"),
                         priority=tasks.get(i, {}).get("priority"), status=tasks.get(i, {}).get("status"),
                         due=tasks.get(i, {}).get("target_date"), min=mins(s)) for i, s in group(f["pieces"], lambda r: r["task_id"])],
             window_titles=[t for t, _ in group(f["pieces"], lambda r: r["details"])[:15]]),
-        top_activities=dict(apps=[dict(app=a, category=cats.get(a.lower(), "Unclassified"), min=mins(s), share=round(100*s/f["active"])) for a, s in apps[:8]],
+        top_activities=dict(apps=[dict(app=a, category=category(a), sec=s, min=mins(s), share=round(100*s/f["active"]), avg_min=usual_min(a)) for a, s in apps],
                             categories={k: mins(v) for k, v in cat_total.items()}),
-        ai_usage=dict(total_min=mins(sum(s for _, s in ai)), tools={a: mins(s) for a, s in ai}),
+        ai_usage=dict(total_min=mins(sum(s for _, s in ai)), tools={a: mins(s) for a, s in ai},
+                      share=round(100 * sum(s for _, s in ai) / f["active"]),
+                      avg_min=mins(sum(ai_secs(x) for x in past) / len(past)) if past else None),
         idle=dict(total_min=mins(f["idle"]), after_break_min=after_break, intervals=len(f["gaps"]),
-                  top_3=[dict(start=clock(a), end=clock(b), min=mins((b-a).total_seconds())) for a, b in sorted(f["gaps"], key=lambda g: g[0]-g[1])[:3]]),
+                  blocks=blocks, top_3=sorted(blocks, key=lambda x: -x["min"])[:3],
+                  lunch_min=sum(x["break_min"] for x in blocks if x["kind"] == "lunch"),
+                  tea_min=sum(x["break_min"] for x in blocks if x["kind"] == "tea")),
         hours=hrs,
         break_tip_hour=min(low_by_hour, key=lambda h: sum(low_by_hour[h])/len(low_by_hour[h])) if low_by_hour else None,
         tasks_due=upcoming, alerts=alerts,

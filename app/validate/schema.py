@@ -12,6 +12,7 @@ class Report(BaseModel):
     rank_note: str
     day_note: str
     apps_note: str
+    activities_note: str
     idle_note: str
     hours_note: str
     alerts_note: str

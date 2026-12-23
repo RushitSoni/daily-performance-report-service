@@ -19,6 +19,21 @@ th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 .card{border:1px solid #d8dee8;border-radius:8px;padding:12px;border-top:4px solid #15803d}.card.warn{border-top-color:#b45309}
 .card b{display:block;font-size:24px}.card span{color:#64748b;font-size:13px}
+.bar-day{display:flex;height:26px;border-radius:6px;overflow:hidden;background:#e5e9f0}
+.axis,.legend{display:flex;justify-content:space-between;font-size:12px;color:#64748b;margin-top:4px}
+.legend{justify-content:flex-start;gap:18px;flex-wrap:wrap;margin:8px 0 12px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.work{background:#15803d}.break{background:#b45309}.idle{background:#b91c1c}.none{background:#94a3b8}
+.pill{display:inline-block;padding:1px 10px;border-radius:12px;font-size:12px;font-weight:600;background:#e5e9f0;white-space:nowrap}
+.pill.cwork{background:#dcfce7;color:#166534}.pill.cnon{background:#fee2e2;color:#991b1b}
+.share{display:flex;align-items:center;gap:8px}.share u{display:block;width:80px;height:6px;background:#e5e9f0;border-radius:3px;text-decoration:none}
+.share u i{display:block;height:100%;background:#1d4ed8;border-radius:3px}
+.tool{display:grid;grid-template-columns:150px 1fr 70px;gap:12px;align-items:center;margin:6px 0}
+.track{height:10px;background:#e5e9f0;border-radius:5px}.track i{display:block;height:100%;border-radius:5px;background:#1d4ed8}
+.track i.b0,.track i.b1{background:#b45309}.track i.b2,.track i.b3{background:#b91c1c}
+.blk{display:inline-block;width:9px;height:9px;border-radius:50%;background:#b45309}.blk.long{background:#b91c1c}
+@media(max-width:520px){.tool{grid-template-columns:100px 1fr 60px}}
+.cards.five{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 .badge{display:inline-block;padding:6px 14px;border-radius:20px;font-weight:700;margin-bottom:12px}
 .badge.good{background:#dcfce7}.badge.warn{background:#fef3c7;color:#92400e}.badge.bad{background:#fee2e2}
 .card.bad{border-top-color:#b91c1c}.bad .meter i{background:#b91c1c}
@@ -63,25 +78,67 @@ const ord=n=>n+((n%100>=11&&n%100<=13)?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th')
 function rankSection(r){
  const s=r.rank_summary;if(!s)return sec('Your Rank','<p>Unavailable.</p>');
  const low=r.limits.low;
- const card=(title,x)=>`<div class="card ${x.score>=s.target?'':x.score<low?'bad':'warn'}">${title}<b>${ord(x.rank)}</b><span>of ${x.of} active on this date</span>
+ const card=(title,x,when)=>`<div class="card ${x.score>=s.target?'':x.score<low?'bad':'warn'}">${title}<b>${ord(x.rank)}</b><span>of ${x.of} active ${when}</span>
   <div class="meter"><i style="width:${Math.min(x.score,100)}%"></i></div><span>Score ${x.score}% | Group ${x.average}% | Top ${x.highest}%</span></div>`;
- return sec('Your Rank',`<div class="badge ${s.tone}">${s.badge}</div><div class="cards">${card('Today',r.rank.today)}${card('This Week',r.rank.week)}${card('This Month',r.rank.month)}</div>
-  <p class="note">Ranked by productivity score among everyone active on this date. No names of others are shown.</p>
+ return sec('Your Rank',`<div class="badge ${s.tone}">${s.badge}</div><div class="cards">${card('Today',r.rank.today,'on this date')}${card('This Week',r.rank.week,'this week')}${card('This Month',r.rank.month,'this month')}</div>
+  <p class="note">Ranked by productivity score among everyone active in each period. No names of others are shown.</p>
   <div class="insight"><p><b>${esc(s.verdict)}</b></p><p data-t="rank_note"></p></div>`)}
+const title=v=>String(v??'—').replace(/(^|[\s_-])([a-z])/g,(m,a,b)=>(a=='_'?' ':a)+b.toUpperCase());
+const day=d=>d?new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short'}):'—';
+const insight=(line,slot)=>`<div class="insight"><p><b>${esc(line)}</b></p><p data-t="${slot}"></p></div>`;
+function daySection(r){
+ const min=t=>+t.slice(0,2)*60+ +t.slice(3),clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+ const k=r.key_metrics,first=min(k.arrival),last=min(k.leaving),from=Math.min(first,r.day_values.shift_start),span=Math.max(last-from,1);
+ const parts=[];let at=from;
+ const add=(type,to)=>{if(to>at){parts.push([type,at,to]);at=to}};
+ add('none',first);
+ r.your_day.timeline.forEach(g=>{add('work',min(g.start));add('break',Math.min(min(g.start)+g.break_min,min(g.end)));add('idle',min(g.end))});
+ add('work',last);
+ const name={work:'Work',break:'Break',idle:'Idle',none:'Not Started'};
+ const bar=`<div class="bar-day" role="img" aria-label="Day timeline">${parts.map(([t,a,b])=>`<i class="${t}" style="width:${100*(b-a)/span}%" title="${name[t]} ${clock(a)} to ${clock(b)}"></i>`).join('')}</div>
+  <div class="axis">${[0,1,2,3,4].map(i=>`<span>${clock(Math.round(from+span*i/4))}</span>`).join('')}</div>
+  <div class="legend">${Object.entries(name).map(([t,n])=>`<span><i class="${t}"></i>${n}</span>`).join('')}</div>`;
+ const rows=r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(title(t.priority)),esc(title(t.status)),day(t.due),hm(t.min)]);
+ return sec('Your Day',bar+table(['Project','Task','Priority','Status','Due','Time'],rows)+'<p id="themes"></p>'+insight(r.day_line,'day_note'))}
+function activitiesSection(r){
+ const t=r.top_activities;
+  const share=n=>`<div class="share"><u><i style="width:${n}%"></i></u>${n||'<1'}%</div>`;
+ const rows=t.apps.map(a=>[esc(a.app),`<span class="pill ${pill(a.category)}" data-app="${esc(a.app)}">${esc(title(a.category))}</span>`,hm(a.min),share(a.share),hm(a.avg_min)]);
+ return sec('Top Activities',table(['App','Category','Time','Share','7-Day Avg'],rows)
+  +`<p id="totals">${totals(t.categories)}</p>`+insight(r.activities_line,'activities_note'))}
+const pill=c=>({Work:'cwork','Non-work':'cnon'})[c]||'';
+const totals=c=>[['Work','Work','cwork'],['Non-Work','Non-work','cnon'],['Unclassified','Unclassified','']]
+ .filter(([,k])=>k!='Unclassified'||c[k]).map(([n,k,cls])=>`<span class="pill ${cls}">${n}: ${c[k]?hm(c[k]):'0m'}</span>`).join(' ');
+const barRow=(label,value,pct,cls='')=>`<div class="tool"><span>${esc(label)}</span><div class="track"><i class="${cls}" style="width:${pct}%"></i></div><span>${value}</span></div>`;
+function aiSection(r){
+ const a=r.ai_usage;
+ const bars=Object.entries(a.tools).map(([n,m])=>barRow(n,hm(m),a.total_min?100*m/a.total_min:0)).join('');
+ return sec('AI Tool Usage',bars+insight(r.ai_line,'apps_note'))}
+function idleSection(r){
+ const d=r.idle,long=d.top_3[0],taken=d.lunch_min+d.tea_min;
+ const type=b=>b.kind?title(b.kind)+(b.idle_min?` + ${hm(b.idle_min)} idle`:''):'Idle';
+ const card=(t,v,sub)=>`<div class="card warn">${t}<b>${v}</b><span>${sub}</span></div>`;
+ const buckets=[['Up to 5 min',0,5],['5-15 min',5,15],['15-30 min',15,30],['Over 30 min',30,1e9]].map(([n,lo,hi],i)=>{
+  const x=d.blocks.filter(b=>(b.min>lo||!lo)&&b.min<=hi),m=x.reduce((s,b)=>s+b.min,0);
+  return barRow(`${n} (${x.length})`,hm(m),d.total_min?Math.min(100,100*m/d.total_min):0,'b'+i)}).join('');
+ return sec('Idle Time Analysis',`<p>${esc(r.employee)} had ${hm(d.total_min)} of idle time, ${hm(d.after_break_min)} after removing lunch (${hm(d.lunch_min)}) and tea (${hm(d.tea_min)}).</p>
+  <div class="cards five">${card('Total Idle',hm(d.total_min),'all blocks')}${card('After Break',hm(d.after_break_min),hm(taken)+' of breaks removed')}${card('Intervals',d.intervals,'same list')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'no blocks')}${card('Pattern',d.pattern,'outside breaks')}</div>`
+  +(d.blocks.length?`<p><b>All Blocks by Length</b></p>${buckets}<p><b>Longest Blocks</b></p>`+table(['Start (IST)','End (IST)','Duration','Type','Visual'],d.top_3.map(b=>[b.start,b.end,hm(b.min),type(b),`<i class="blk ${b.min>15&&!b.kind?'long':''}"></i>`])):'')
+  +insight(r.idle_line,'idle_note'))}
 function render(r){
   $('who').textContent=r.employee;$('meta').textContent=`Date: ${r.date} | Tenant: ${r.tenant}`;
  $('out').innerHTML=sec('Executive Summary',r.summary_lines.map(x=>`<p>${esc(x)}</p>`).join('')+'<p data-t="summary"></p>')
  +metricsSection(r)+progressSection(r)
  +rankSection(r)
- +sec('Your day',table(['Project','Task','Priority','Status','Due','Time'],r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(t.priority),esc(t.status),esc(t.due),hm(t.min)]))+table(['From','To','Type','Time'],r.your_day.timeline.map(t=>[t.start,t.end,t.type,hm(t.min)]))+'<p id="themes"></p>','day_note')
- +sec('Top activities',table(['App','Category','Time','Share'],r.top_activities.apps.map(a=>[esc(a.app),`<span data-app="${esc(a.app)}">${esc(a.category)}</span>`,hm(a.min),a.share+'%']))+`<p>${Object.entries(r.top_activities.categories).map(([c,m])=>esc(c)+': '+hm(m)).join(', ')}</p>`)
- +sec('AI tool usage',table(['Tool','Time'],Object.entries(r.ai_usage.tools).map(([a,m])=>[esc(a),hm(m)])),'apps_note')
- +sec('Idle time',`<p>Total ${hm(r.idle.total_min)} in ${r.idle.intervals} blocks.</p>`+table(['Start','End','Duration'],r.idle.top_3.map(b=>[b.start,b.end,hm(b.min)])),'idle_note')
- +sec('Peak and low hours',table(['Hour','Activity','',''],r.hours.map(h=>[h.hour+':00',`<div class="bar ${h.level}" style="width:${h.pct*2}px"></div>`,h.pct+'% ('+h.active_min+'m)',h.level])),'hours_note')
- +sec('Break tip','','break_tip')
- +sec('Overdue and upcoming tasks',table(['Task','Priority','Due','State'],r.tasks_due.map(t=>[esc(t.task),esc(t.priority),esc(t.due),t.days_left==null?'No date':t.days_left<0?`Overdue ${-t.days_left} days`:`Due in ${t.days_left} days`])),'tasks_note')
+ +daySection(r)
+ +activitiesSection(r)
+ +aiSection(r)
+ +idleSection(r)
+ +sec('Peak & Low Hours',table(['Hour','Activity','',''],r.hours.map(h=>[h.hour+':00',`<div class="bar ${h.level}" style="width:${h.pct*2}px"></div>`,h.pct+'% ('+h.active_min+'m)',h.level])),'hours_note')
+ +sec('Break Tip','','break_tip')
+ +sec('Overdue & Upcoming Tasks',table(['Task','Priority','Due','State'],r.tasks_due.map(t=>[esc(t.task),esc(t.priority),esc(t.due),t.days_left==null?'No date':t.days_left<0?`Overdue ${-t.days_left} days`:`Due in ${t.days_left} days`])),'tasks_note')
  +sec('Alerts',table(['Alert','Value','Limit'],r.alerts.map(a=>[a.type.replaceAll('_',' '),a.value_min!=null?a.value_min+' min':a.hours.map(h=>h+':00').join(', '),a.limit_min!=null?a.limit_min+' min':'—'])),'alerts_note')
- +sec('Closing notes',['strengths','improve','action'].map(x=>`<p><b>${{strengths:'Strengths',improve:'Needs improvement',action:'Recommended action'}[x]}:</b> <span data-t="${x}"></span></p>`).join('')+`<p>Active time ${hm(r.trend.active_min)}; previous day ${hm(r.trend.previous_day_min)}; average of ${r.trend.days_in_average} days ${hm(r.trend.average_min)}.</p>`)}
+ +sec('Closing Notes',['strengths','improve','action'].map(x=>`<p><b>${{strengths:'Strengths',improve:'Needs Improvement',action:'Recommended Action'}[x]}:</b> <span data-t="${x}"></span></p>`).join('')+`<p>Active time ${hm(r.trend.active_min)}; previous day ${hm(r.trend.previous_day_min)}; average of ${r.trend.days_in_average} days ${hm(r.trend.average_min)}.</p>`)}
 async function loadDates(){$('day').innerHTML=(await api(`/employees/${$('emp').value}/dates`)).map(d=>`<option>${d}</option>`).join('')}
 const fail=e=>$('msg').textContent=e.message;
 const clear=()=>{$('who').textContent='Select an employee';$('meta').textContent='';$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
@@ -94,7 +151,8 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
   const t=await api('/reports/text',body);
   render(r);
   document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t.text[e.dataset.t]||'');
-  document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c)e.textContent=c+' (suggested)'});
+  document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
+  $('totals').innerHTML=totals(t.category_totals);
   if(t.themes.length)$('themes').textContent='Work themes: '+t.themes.join(', ');
   document.title=`Report - ${r.employee} - ${r.date}`;$('out').hidden=false;$('pdf').hidden=false}
  catch(e){clear();fail(e)}finally{$('load').hidden=true;lock(false)}};

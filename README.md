@@ -47,7 +47,10 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit (30 min) from `report_service.report_settings`.
 - Focus = time on the longest task / active time.
 - Idle = gaps between work rows of at least `settings.idle_time` minutes. Each active second is counted once.
-- Lunch = longest gap of 20+ minutes starting 12:00-15:00.
+- Lunch = longest gap of 20+ minutes starting 12:00-16:00, counted as break up to the lunch allowance (45 min).
+- Tea = longest gap starting from 16:00, counted up to the tea allowance (15 min).
+- Idle after break = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
+- Expected hours = shift length minus both allowances. `user_breaks_daily` is not used.
 - Week, month and rank count only days that have activity.
 - Review the starter app categories; browsers are marked Work.
 

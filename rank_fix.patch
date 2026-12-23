@@ -1,0 +1,14 @@
+diff --git a/app/api/routes.py b/app/api/routes.py
+index fb69883..91f7a8c 100644
+--- a/app/api/routes.py
++++ b/app/api/routes.py
+@@ -68,8 +68,8 @@ def text(a: Ask):
+     unknown = [x["app"] for x in r["top_activities"]["apps"] if x["category"] == "Unclassified"]
+     extra = llm.insights(r["your_day"]["window_titles"], unknown)
+     if extra: facts["themes"] = extra["themes"]
+-    written = llm.report_text(facts)
+     if r["rank"]: facts["rank"] = dict(r["rank"], verdict=r["rank_summary"]["verdict"])
++    written = llm.report_text(facts)
+     fallback = dict(sentences(facts), progress_note=progress_line(r))
+     return {"source": "model" if written else "template", "text": written or fallback,
+             "themes": extra["themes"] if extra else [],
