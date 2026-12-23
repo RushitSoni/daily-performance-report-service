@@ -37,6 +37,28 @@ def group(p, key):
     for s, e, r in p: g[key(r)] += (e - s).total_seconds()
     return sorted(g.items(), key=lambda x: -x[1])
 
+def productivity(rows):
+    """The procedures' formula. None when the day has no work rows."""
+    p = pieces(rows)
+    if not p: return None
+    span_min = max(1, int((p[-1][1] - p[0][0]).total_seconds() // 60))
+    return min(100, round(sum(r["inputs"] for r in rows) / span_min / 50 * 100))
+
+def rankings(c, user, day, week, month):
+    """Position among everyone active on the report date, so the total is the same in each period."""
+    rows = defaultdict(list)
+    for r in q.activity_of_active(c, day, min(week, month)): rows[(r["user_id"], r["date"])].append(r)
+    out = {}
+    for period, start in (("today", day), ("week", week), ("month", month)):
+        daily = defaultdict(list)
+        for (uid, d), items in rows.items():
+            if d >= start and (v := productivity(items)) is not None: daily[uid].append(v)
+        score = {u: round(sum(v) / len(v), 1) for u, v in daily.items()}
+        if user not in score: return None
+        out[period] = dict(rank=1 + sum(v > score[user] for v in score.values()), of=len(score), score=score[user],
+                           average=round(sum(score.values()) / len(score), 1), highest=max(score.values()))
+    return out
+
 def day_figures(rows, start_at, end_at, idle_min):
     p = pieces(rows)
     if not p: return None
@@ -46,13 +68,16 @@ def day_figures(rows, start_at, end_at, idle_min):
     day = first.date()
     expected = (datetime.combine(day, time()) + end_at - (datetime.combine(day, time()) + start_at)).total_seconds() - BREAK_MIN * 60
     late = (first - (datetime.combine(day, time()) + start_at)).total_seconds() / 60
-    span_min = max(1, int((last - first).total_seconds() // 60))
     by_task = group(p, lambda r: r["task_id"])
     return dict(pieces=p, gaps=gaps, first=first, last=last, active=active, idle=idle, expected=expected,
         late=round(late) if late > GRACE_MIN else 0,
         attendance=round(100 * active / expected, 1) if expected > 0 else None,
-        productivity=min(100, round(sum(r["inputs"] for r in rows) / span_min / 50 * 100)),
-        focus=round(100 * by_task[0][1] / active, 1))
+        productivity=productivity(rows),
+        focus=round(100 * by_task[0][1] / active, 1),
+        efficiency=round(min(100, sum(r.get("typed", 0) for r in rows) / (active / 60) / 50 * 100), 1),
+        arrive_min=first.hour * 60 + first.minute, leave_min=last.hour * 60 + last.minute,
+        after_break=max(0, mins(idle) - BREAK_MIN),
+        shift_start=int(start_at.total_seconds() // 60), shift_end=int(end_at.total_seconds() // 60))
 
 def hours(f):
     out, h = [], f["first"].replace(minute=0, second=0, microsecond=0)
@@ -126,15 +151,6 @@ def build(c, user, day, categories=None):
                     late_days=sum(1 for x in ds if x["late"]),
                     short_days=sum(1 for x in ds if x["active"] < x["expected"]))
 
-    def rank(start):
-        score = {}
-        for uid in q.team(c, me["department_id"]):
-            r = by_day(uid, start)
-            v = [x["productivity"] for d in r if (x := figures(uid, r, d))]
-            if v: score[uid] = sum(v) / len(v)
-        if user not in score: return None
-        return dict(rank=1 + sum(v > score[user] for v in score.values()), of=len(score), score=round(score[user]))
-
     hrs = hours(f)
     lunch = [g for g in f["gaps"] if 12 <= g[0].hour < 15 and (g[1] - g[0]).total_seconds() >= 1200]
     lunch = max(lunch, key=lambda g: g[1] - g[0]) if lunch else None
@@ -156,12 +172,28 @@ def build(c, user, day, categories=None):
     if any(h["level"] == "low" for h in hrs): alerts.append(dict(type="low_hours", hours=[h["hour"] for h in hrs if h["level"] == "low"]))
 
     prev = past[-1] if past else None
+    recent = [hist[d] for d in sorted(hist) if d <= day][-7:]
+    delays = [x["late"] for x in recent if x["late"]]
+    streak = 0
+    for d in sorted(hist, reverse=True):
+        if d > day: continue
+        if not hist[d]["late"]: break
+        streak += 1
+    main_task = group(f["pieces"], lambda r: r["task_id"])[0][0]
+    main_apps = group([x for x in f["pieces"] if x[2]["task_id"] == main_task], lambda r: app_name(r["details"]))[:3]
     return dict(
         employee=name, date=day, status="ok",
+        limits=dict(low=LOW, peak=PEAK, idle=IDLE_LIMIT_MIN, brk=BREAK_MIN, grace=GRACE_MIN),
+        day_values={x: f[x] for x in ("efficiency", "arrive_min", "leave_min", "shift_start", "shift_end")},
+        averages={x: avg(past, x) for x in ("efficiency", "arrive_min", "leave_min", "after_break")},
+        month_days=[dict(date=str(d), worked_min=mins(x["active"]), expected_min=mins(x["expected"]), late_min=x["late"])
+                    for d, x in sorted(hist.items()) if month <= d <= day],
+        summary_facts=dict(main_apps=[a for a, _ in main_apps], late_streak=streak, recent_days=len(recent),
+                           late_days=len(delays), avg_delay=round(sum(delays) / len(delays)) if delays else 0),
         key_metrics=dict(metrics, arrival=clock(f["first"]), leaving=clock(f["last"]),
                          expected_min=mins(f["expected"]), idle_after_break_min=after_break),
         progress=dict(week=period(week), month=period(month)),
-        rank=safe(lambda: dict(week=rank(week), month=rank(month))),
+        rank=safe(lambda: rankings(c, user, day, week, month)),
         your_day=dict(
             timeline=[dict(type="break" if g == lunch else "idle", start=clock(g[0]), end=clock(g[1]), min=mins((g[1]-g[0]).total_seconds())) for g in f["gaps"]],
             tasks=[dict(task=tasks.get(i, {}).get("task_title", "No task selected"), project=tasks.get(i, {}).get("project_name"),

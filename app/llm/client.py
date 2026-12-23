@@ -14,7 +14,16 @@ INSIGHTS = """From the window titles, give up to 4 short work themes.
 For each app in unknown_apps choose a category: Work, Work (AI), Non-work or Unclassified."""
 
 REPORT = """Write a daily work report. Each field is 1 or 2 short sentences.
-summary: the story of the day. metrics_note and hours_note: compare today with usual.
+summary: 3 or 4 sentences of analysis that add to already_stated without repeating it. Cover
+the work themes, how productivity, focus and idle time compare with usual, and one point to watch.
+metrics_note: 3 or 4 sentences of analysis, not a reading of metric_table. Judge each point
+against the target as well as the average: an improvement that is still off target is not yet enough.
+Say which figures may be connected, using "may", and what to fix first.
+progress_note: 1 or 2 sentences on the pattern across the week and month and what would improve it.
+rank_note: 1 or 2 sentences on what the rank really shows. A high rank with a score below target
+is not good performance. Compare the score with the target and group average, and say what would help.
+Never guess about other people. Leave empty if there is no rank.
+hours_note: compare today with usual.
 day_note: what the time went on. alerts_note: how the alerts relate, only if the facts link them.
 tasks_note: which due task to pick first, using priority and date. break_tip: optional suggestion.
 strengths, improve, action: one point each, action must be practical."""

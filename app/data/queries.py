@@ -7,7 +7,8 @@ def _all(c, sql, **p):
 def activity(c, user, start, end):
     return _all(c, """
       SELECT date, time, seconds, endTime, task_id, projectId, ActivityDetails AS details,
-             COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs
+             COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs,
+             COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0) AS typed
       FROM store_activity_level
       WHERE appuserId=:u AND date BETWEEN :s AND :e AND time IS NOT NULL
       ORDER BY time, id""", u=user, s=start, e=end)
@@ -15,8 +16,15 @@ def activity(c, user, start, end):
 def member(c, user):
     return _all(c, "SELECT id, first_name, last_name, department_id FROM members WHERE id=:u", u=user)[0]
 
-def team(c, dept):
-    return [r["id"] for r in _all(c, "SELECT id FROM members WHERE department_id=:d AND deleted_at IS NULL", d=dept)]
+def activity_of_active(c, day, start):
+    """Activity since `start` for everyone who was active on `day`, whatever their team."""
+    return _all(c, """
+      SELECT appuserId AS user_id, date, time, seconds, endTime, ActivityDetails AS details,
+             COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs
+      FROM store_activity_level
+      WHERE date BETWEEN :s AND :d AND time IS NOT NULL
+        AND appuserId IN (SELECT appuserId FROM store_activity_level WHERE date=:d AND appuserId IS NOT NULL)
+      ORDER BY time, id""", s=start, d=day)
 
 def settings(c):
     return _all(c, "SELECT * FROM settings WHERE deleted_at IS NULL ORDER BY id LIMIT 1")[0]

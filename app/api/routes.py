@@ -8,7 +8,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from app import config
 from app.data import queries as q
-from app.facts.builder import build_facts
+from app.facts.builder import (build_facts, metric_rows, metric_verdict, progress_line,
+                                rank_summary, summary_lines)
 from app.fallback.templates import sentences
 from app.llm import client as llm
 from app.metrics.report import build
@@ -32,7 +33,14 @@ def db(fn):
 def figures(a: Ask):
     def run(c):
         q.member(c, a.employee_id)
-        return build(c, a.employee_id, a.date, q.categories(c))
+        r = build(c, a.employee_id, a.date, q.categories(c))
+        r["tenant"] = config.TENANT
+        if r["status"] == "ok":
+            r["summary_lines"] = summary_lines(r)
+            r["rank_summary"] = rank_summary(r, config.TARGETS["productivity"])
+            r["metric_rows"] = metric_rows(r, config.TARGETS)
+            r["metric_verdict"] = metric_verdict(r["metric_rows"])
+        return r
     try: return db(run)
     except IndexError: raise HTTPException(404, "Employee not found.")
 
@@ -53,10 +61,16 @@ def text(a: Ask):
     r = figures(a)
     if r["status"] != "ok": return {"source": "none"}
     facts = build_facts(r)
+    facts["already_stated"] = r["summary_lines"]
+    facts["metric_table"] = [{x: m[x] for x in ("name", "today", "avg", "target", "gap", "trend")} for m in r["metric_rows"]]
+    facts["metric_verdict"] = r["metric_verdict"]
+    facts["progress"] = {"week": r["progress"]["week"], "month_summary": progress_line(r)}
     unknown = [x["app"] for x in r["top_activities"]["apps"] if x["category"] == "Unclassified"]
     extra = llm.insights(r["your_day"]["window_titles"], unknown)
     if extra: facts["themes"] = extra["themes"]
     written = llm.report_text(facts)
-    return {"source": "model" if written else "template", "text": written or sentences(facts),
+    if r["rank"]: facts["rank"] = dict(r["rank"], verdict=r["rank_summary"]["verdict"])
+    fallback = dict(sentences(facts), progress_note=progress_line(r))
+    return {"source": "model" if written else "template", "text": written or fallback,
             "themes": extra["themes"] if extra else [],
             "categories": {k: v for k, v in (extra or {}).get("categories", {}).items() if k in unknown}}

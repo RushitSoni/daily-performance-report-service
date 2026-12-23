@@ -8,6 +8,8 @@ class Insights(BaseModel):
 class Report(BaseModel):
     summary: str
     metrics_note: str
+    progress_note: str
+    rank_note: str
     day_note: str
     apps_note: str
     idle_note: str

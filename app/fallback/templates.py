@@ -1,12 +1,11 @@
 def sentences(f):
-    m, task = f["metrics"], (f["tasks"] or [None])[0]
+    m = f["metrics"]
     late = next((a for a in f["alerts"] if a["type"] == "late_start"), None)
-    main = f' Most time went to {task["task"]} ({task["time"]}).' if task else ""
     vs = lambda n: f' (usual {m[n]["usual"]})' if m[n]["usual"] else ""
     due = f["due"][0]["task"] if f["due"] else None
     return {
-        "summary": f'{f["name"]} was active for {m["active"]["today"]}; expected time was {f["expected"]}.{main}',
-        "metrics_note": f'Active time: {m["active"]["today"]}{vs("active")}.',
+        "summary": f'Productivity was {m["productivity"]["today"]}{vs("productivity")}, focus {m["focus"]["today"]}{vs("focus")} and idle time {m["idle"]["today"]}{vs("idle")}.',
+        "metrics_note": "", "rank_note": "",
         "day_note": f'Work ran from {f["arrival"]} to {f["leaving"]}.',
         "apps_note": f'AI tools: {f["ai_time"]}.',
         "idle_note": f'Idle time: {m["idle"]["today"]}{vs("idle")}.',

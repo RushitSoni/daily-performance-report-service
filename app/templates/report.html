@@ -3,7 +3,10 @@
 <style>
 body{margin:0;background:#eef2f7;color:#1f2933;font:15px/1.5 system-ui,sans-serif}
 main{max-width:860px;margin:auto;padding:16px}
-header{background:#14285a;color:#fff;padding:20px;border-radius:10px}h1{margin:0 0 12px;font-size:24px}
+header{background:linear-gradient(135deg,#111a33,#1e3a8a);color:#fff;padding:24px;border-radius:12px}
+.kicker{font-size:13px;letter-spacing:.06em;text-transform:uppercase;opacity:.9}
+h1{margin:4px 0;font-size:28px}#meta{font-weight:600;font-size:13px}
+.controls{margin-top:16px;padding-top:14px;border-top:1px solid #ffffff33}
 select,button{font:inherit;padding:7px 10px;margin:0 6px 6px 0;border-radius:6px;border:1px solid #cbd5e1}
 button{background:#1d4ed8;color:#fff;border:0;cursor:pointer}button:disabled{opacity:.5}
 section{background:#fff;border:1px solid #d8dee8;border-radius:10px;padding:16px;margin-top:12px;overflow-x:auto}
@@ -11,6 +14,19 @@ h2{margin:0 0 8px;font-size:17px}table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 .bar{height:10px;background:#1d4ed8;border-radius:5px;min-width:2px}.peak{background:#15803d}.low{background:#b91c1c}
 .note{color:#475569;margin:8px 0 0}
+.good{color:#15803d;font-weight:600}.bad{color:#b91c1c;font-weight:600}
+.insight{border-left:4px solid #1d4ed8;background:#f1f5fb;padding:10px 14px;margin-top:12px;border-radius:6px}.insight p{margin:2px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.card{border:1px solid #d8dee8;border-radius:8px;padding:12px;border-top:4px solid #15803d}.card.warn{border-top-color:#b45309}
+.card b{display:block;font-size:24px}.card span{color:#64748b;font-size:13px}
+.badge{display:inline-block;padding:6px 14px;border-radius:20px;font-weight:700;margin-bottom:12px}
+.badge.good{background:#dcfce7}.badge.warn{background:#fef3c7;color:#92400e}.badge.bad{background:#fee2e2}
+.card.bad{border-top-color:#b91c1c}.bad .meter i{background:#b91c1c}
+.meter{height:6px;background:#e5e9f0;border-radius:3px;margin:6px 0}.meter i{display:block;height:100%;border-radius:3px;background:#15803d}.warn .meter i{background:#b45309}
+.days{display:flex;gap:6px;align-items:flex-end;margin-top:14px;overflow-x:auto}
+.d{flex:1;max-width:42px;min-width:22px;text-align:center;font-size:11px;color:#64748b}
+.col{height:80px;display:flex;align-items:flex-end;background:#f1f5f9;border-radius:4px}.col i{width:100%;border-radius:4px;background:#15803d}.col i.short{background:#b45309}
+.dot{height:8px;width:8px;border-radius:50%;margin:3px auto;background:transparent}.dot.late{background:#b91c1c}
 #pdf{background:#fff;color:#14285a}
 #load{width:42px;height:42px;margin:48px auto;border:4px solid #cbd5e1;border-top-color:#1d4ed8;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -19,8 +35,8 @@ th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}main{max-width:none;padding:0}
 select,button,#msg,#load{display:none!important}section{break-inside:avoid}}
 </style>
-<main><header><h1>Daily Performance Report</h1>
-<select id="emp" aria-label="Employee"></select><select id="day" aria-label="Date"></select><button id="go">Generate</button><button id="pdf" hidden>Download PDF</button>
+<main><header><div class="kicker">Daily Performance Report</div><h1 id="who">Select an employee</h1><div id="meta"></div>
+<div class="controls"><select id="emp" aria-label="Employee"></select><select id="day" aria-label="Date"></select><button id="go">Generate</button><button id="pdf" hidden>Download PDF</button></div>
 <div id="msg" role="status"></div></header><div id="load" role="status" aria-label="Loading report" hidden></div><div id="out"></div></main>
 <script>
 const $=id=>document.getElementById(id);
@@ -30,15 +46,33 @@ const table=(h,rows)=>rows.length?`<table><tr>${h.map(x=>`<th>${x}</th>`).join('
 const sec=(title,body,slot)=>`<section><h2>${title}</h2>${body}${slot?`<p class="note" data-t="${slot}"></p>`:''}</section>`;
 async function api(url,body){const r=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'Request failed');return d}
+function metricsSection(r){
+ return sec('Key Metrics',table(['Metric','Today','Target','7-Day Avg','Change vs Avg','Against Target'],r.metric_rows.map(m=>[m.name,
+  `<span class="${m.met==null?'':m.met?'good':'bad'}">${esc(m.today)}</span>`,esc(m.target),esc(m.avg),
+  `<span class="${m.trend}">${esc(m.change)}</span>`,`<span class="${m.met==null?'':m.met?'good':'bad'}">${m.met==null?'—':(m.met?'✓ ':'✗ ')+esc(m.gap)}</span>`]))
+  +`<p class="note">Green is better or on target. Red is worse or off target.</p><div class="insight"><p><b>${esc(r.metric_verdict)}</b></p><p data-t="metrics_note"></p></div>`)}
+function progressSection(r){
+ const p=r.progress;
+ const time=(title,x)=>{const n=x.expected_min?Math.round(100*x.worked_min/x.expected_min):0;
+  return `<div class="card ${n<100?'warn':''}">${title}<b>${hm(x.worked_min)}</b><div class="meter"><i style="width:${Math.min(n,100)}%"></i></div><span>of ${hm(x.expected_min)} (${n}%)</span></div>`};
+ const count=(title,key)=>`<div class="card ${p.month[key]?'warn':''}">${title}<b>${p.month[key]}</b><span>this month, ${p.week[key]} this week</span></div>`;
+ const bars=r.month_days.map(d=>`<div class="d" title="${d.date}: ${hm(d.worked_min)} of ${hm(d.expected_min)}${d.late_min?', '+d.late_min+' min late':''}"><div class="col"><i class="${d.worked_min<d.expected_min?'short':''}" style="height:${d.expected_min?Math.min(100,100*d.worked_min/d.expected_min):0}%"></i></div><div class="dot ${d.late_min?'late':''}"></div>${d.date.slice(8)}</div>`).join('');
+ return sec('Progress & Punctuality',`<div class="cards">${time('This Week',p.week)}${time('This Month',p.month)}${count('Late Days','late_days')}${count('Short Days','short_days')}</div>
+  <div class="days">${bars}</div><p class="note">Each bar is one recorded day: green met expected hours, amber fell short. A red dot marks a late start.</p><div class="insight"><p data-t="progress_note"></p></div>`)}
+const ord=n=>n+((n%100>=11&&n%100<=13)?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th'));
+function rankSection(r){
+ const s=r.rank_summary;if(!s)return sec('Your Rank','<p>Unavailable.</p>');
+ const low=r.limits.low;
+ const card=(title,x)=>`<div class="card ${x.score>=s.target?'':x.score<low?'bad':'warn'}">${title}<b>${ord(x.rank)}</b><span>of ${x.of} active on this date</span>
+  <div class="meter"><i style="width:${Math.min(x.score,100)}%"></i></div><span>Score ${x.score}% | Group ${x.average}% | Top ${x.highest}%</span></div>`;
+ return sec('Your Rank',`<div class="badge ${s.tone}">${s.badge}</div><div class="cards">${card('Today',r.rank.today)}${card('This Week',r.rank.week)}${card('This Month',r.rank.month)}</div>
+  <p class="note">Ranked by productivity score among everyone active on this date. No names of others are shown.</p>
+  <div class="insight"><p><b>${esc(s.verdict)}</b></p><p data-t="rank_note"></p></div>`)}
 function render(r){
- const k=r.key_metrics,p=r.progress,dur=['active','idle'];
- const val=(n,v)=>v==null?'—':dur.includes(n)?hm(v):n=='late'?v+' min':v+'%';
- const chg=(n,v)=>v==null?'—':(v>0?'▲ ':v<0?'▼ ':'')+val(n,Math.abs(v));
- const ranks=r.rank?table(['Period','Rank','Score'],['week','month'].filter(x=>r.rank[x]).map(x=>[x,`${r.rank[x].rank} of ${r.rank[x].of}`,r.rank[x].score+'%'])):'<p>Unavailable.</p>';
- $('out').innerHTML=sec(`${esc(r.employee)}, ${esc(r.date)}`,'','summary')
- +sec('Key metrics',table(['Metric','Today','7-day average','Change'],['active','attendance','idle','productivity','focus','late'].map(n=>[n,val(n,k[n].today),val(n,k[n].avg_7),chg(n,k[n].change)]))+`<p>Arrived ${k.arrival}, left ${k.leaving}. Idle after break: ${hm(k.idle_after_break_min)}.</p>`,'metrics_note')
- +sec('Progress and punctuality',table(['Period','Worked','Expected','Late days','Short days'],['week','month'].map(x=>[x,hm(p[x].worked_min),hm(p[x].expected_min),p[x].late_days,p[x].short_days])))
- +sec('Your rank',ranks)
+  $('who').textContent=r.employee;$('meta').textContent=`Date: ${r.date} | Tenant: ${r.tenant}`;
+ $('out').innerHTML=sec('Executive Summary',r.summary_lines.map(x=>`<p>${esc(x)}</p>`).join('')+'<p data-t="summary"></p>')
+ +metricsSection(r)+progressSection(r)
+ +rankSection(r)
  +sec('Your day',table(['Project','Task','Priority','Status','Due','Time'],r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(t.priority),esc(t.status),esc(t.due),hm(t.min)]))+table(['From','To','Type','Time'],r.your_day.timeline.map(t=>[t.start,t.end,t.type,hm(t.min)]))+'<p id="themes"></p>','day_note')
  +sec('Top activities',table(['App','Category','Time','Share'],r.top_activities.apps.map(a=>[esc(a.app),`<span data-app="${esc(a.app)}">${esc(a.category)}</span>`,hm(a.min),a.share+'%']))+`<p>${Object.entries(r.top_activities.categories).map(([c,m])=>esc(c)+': '+hm(m)).join(', ')}</p>`)
  +sec('AI tool usage',table(['Tool','Time'],Object.entries(r.ai_usage.tools).map(([a,m])=>[esc(a),hm(m)])),'apps_note')
@@ -50,7 +84,7 @@ function render(r){
  +sec('Closing notes',['strengths','improve','action'].map(x=>`<p><b>${{strengths:'Strengths',improve:'Needs improvement',action:'Recommended action'}[x]}:</b> <span data-t="${x}"></span></p>`).join('')+`<p>Active time ${hm(r.trend.active_min)}; previous day ${hm(r.trend.previous_day_min)}; average of ${r.trend.days_in_average} days ${hm(r.trend.average_min)}.</p>`)}
 async function loadDates(){$('day').innerHTML=(await api(`/employees/${$('emp').value}/dates`)).map(d=>`<option>${d}</option>`).join('')}
 const fail=e=>$('msg').textContent=e.message;
-const clear=()=>{$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
+const clear=()=>{$('who').textContent='Select an employee';$('meta').textContent='';$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
 $('emp').onchange=()=>{clear();loadDates().catch(fail)};
 $('day').onchange=clear;
 $('pdf').onclick=()=>window.print();
