@@ -106,6 +106,61 @@ def hours(f):
         h += timedelta(hours=1)
     return out
 
+# A partial hour shorter than this is too small to compare with earlier days.
+COMPARE_MIN = 15
+
+def day_pct(f):
+    """Active share of the time from first to last activity."""
+    span = (f["last"] - f["first"]).total_seconds()
+    return round(100 * f["active"] / span) if span else None
+
+def hour_name(h): return f"{h % 12 or 12}{'AM' if h < 12 else 'PM'}"
+
+def peak_hours(f, past):
+    """Today's hours with labels, break marks and the change from earlier days, plus a summary."""
+    hrs = hours(f)
+    usual = defaultdict(list)
+    for x in past:
+        for h in hours(x):
+            if h["available_min"] >= COMPARE_MIN: usual[h["hour"]].append(h["pct"])
+
+    # Mark each break on the one hour that holds most of it.
+    marks = {}
+    for i, (kind, _) in f["breaks"].items():
+        a, b = f["gaps"][i]
+        def overlap(n):
+            start = a.replace(hour=hrs[n]["hour"], minute=0, second=0, microsecond=0)
+            return (min(b, start + timedelta(hours=1)) - max(a, start)).total_seconds()
+        marks[max(range(len(hrs)), key=overlap)] = kind
+
+    full = [h for h in hrs if h["available_min"] >= 60] or hrs
+    top = max(h["pct"] for h in full)
+    for n, h in enumerate(hrs):
+        label = hour_name(h["hour"])
+        notes = [marks[n]] if n in marks else []
+        if n == 0 and f["first"].minute: notes.append(f"from {f['first'].hour % 12 or 12}:{f['first'].minute:02d}")
+        if n == len(hrs) - 1 and h["available_min"] < 60: notes.append(f"to {f['last'].hour % 12 or 12}:{f['last'].minute:02d}")
+        u = usual.get(h["hour"])
+        u = round(sum(u) / len(u)) if u and h["available_min"] >= COMPARE_MIN else None
+        h.update(label=label + (f" ({', '.join(notes)})" if notes else ""), name=label,
+                 brk=marks.get(n), best=h in full and h["pct"] == top,
+                 usual=u, change=None if u is None else h["pct"] - u)
+
+    best = [h for h in full if h["best"]]
+    before = [v for x in past if (v := day_pct(x)) is not None]
+    before = round(sum(before) / len(before)) if before else None
+    today = day_pct(f)
+    worst = min(full, key=lambda h: h["pct"])
+    return hrs, dict(
+        best_hour=best[0]["name"], best_pct=top, best_ties=len(best) - 1,
+        peak_count=sum(h["level"] == "peak" for h in hrs),
+        low=[h["name"] for h in hrs if h["level"] == "low"],
+        lowest_hour=worst["name"], lowest_pct=worst["pct"], lowest_break=worst["brk"],
+        day_pct=today, usual_pct=before,
+        change=None if before is None or today is None else today - before,
+        lunch_change=next((h["change"] for h in hrs if h["brk"] == "lunch"), None),
+        days_compared=len(past))
+
 def avg(days, k):
     v = [d[k] for d in days if d[k] is not None]
     return round(sum(v) / len(v), 1) if v else None
@@ -172,7 +227,7 @@ def build(c, user, day, categories=None):
                     late_days=sum(1 for x in ds if x["late"]),
                     short_days=sum(1 for x in ds if x["active"] < x["expected"]))
 
-    hrs = hours(f)
+    hrs, hour_summary = peak_hours(f, past)
     blocks = []
     for i, (a, b) in enumerate(f["gaps"]):
         kind, used = f["breaks"].get(i, (None, 0))
@@ -191,10 +246,26 @@ def build(c, user, day, categories=None):
             upcoming.append(dict(task=t["task_title"], priority=t["priority"], due=t["target_date"], days_left=left))
 
     after_break = f["after_break"]
+    # Usual and this-week values for each alert.
+    this_week = [x for d, x in hist.items() if week <= d <= day]
+    low_count = lambda x: sum(h["level"] == "low" for h in hours(x))
+    usual_int = lambda v: None if v is None else round(v)
     alerts = []
-    if f["late"]: alerts.append(dict(type="late_start", value_min=f["late"], limit_min=GRACE_MIN, this_week=period(week)["late_days"]))
-    if after_break > IDLE_LIMIT_MIN: alerts.append(dict(type="idle_after_break", value_min=after_break, limit_min=IDLE_LIMIT_MIN))
-    if any(h["level"] == "low" for h in hrs): alerts.append(dict(type="low_hours", hours=[h["hour"] for h in hrs if h["level"] == "low"]))
+    def alert(kind, high, **data):
+        days = data["this_week"]
+        alerts.append(dict(type=kind, level="High" if high or days >= 3 else "Medium", **data))
+    if f["late"]:
+        alert("late_start", f["late"] >= 60, value_min=f["late"], limit_min=GRACE_MIN,
+              usual_min=usual_int(avg(past, "late")), this_week=period(week)["late_days"])
+    if after_break > IDLE_LIMIT_MIN:
+        alert("idle_after_break", after_break >= 2 * IDLE_LIMIT_MIN, value_min=after_break, limit_min=IDLE_LIMIT_MIN,
+              usual_min=usual_int(avg(past, "after_break")),
+              this_week=sum(x["after_break"] > IDLE_LIMIT_MIN for x in this_week))
+    low_hours = [h["hour"] for h in hrs if h["level"] == "low"]
+    if low_hours:
+        alert("low_hours", len(low_hours) >= 3, hours=low_hours, limit_pct=LOW,
+              usual_count=round(sum(map(low_count, past)) / len(past), 1) if past else None,
+              this_week=sum(low_count(x) > 0 for x in this_week))
 
     prev = past[-1] if past else None
     recent = [hist[d] for d in sorted(hist) if d <= day][-7:]
@@ -235,8 +306,10 @@ def build(c, user, day, categories=None):
                   lunch_min=sum(x["break_min"] for x in blocks if x["kind"] == "lunch"),
                   tea_min=sum(x["break_min"] for x in blocks if x["kind"] == "tea")),
         hours=hrs,
+        hour_summary=hour_summary,
         break_tip_hour=min(low_by_hour, key=lambda h: sum(low_by_hour[h])/len(low_by_hour[h])) if low_by_hour else None,
         tasks_due=upcoming, alerts=alerts,
         trend=dict(active_min=mins(f["active"]), previous_day_min=mins(prev["active"]) if prev else None,
+                   previous_date=str(prev["first"].date()) if prev else None,
                    average_min=metrics["active"]["avg_7"], days_in_average=len(past)))
 

@@ -12,7 +12,6 @@ button{background:#1d4ed8;color:#fff;border:0;cursor:pointer}button:disabled{opa
 section{background:#fff;border:1px solid #d8dee8;border-radius:10px;padding:16px;margin-top:12px;overflow-x:auto}
 h2{margin:0 0 8px;font-size:17px}table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
-.bar{height:10px;background:#1d4ed8;border-radius:5px;min-width:2px}.peak{background:#15803d}.low{background:#b91c1c}
 .note{color:#475569;margin:8px 0 0}
 .good{color:#15803d;font-weight:600}.bad{color:#b91c1c;font-weight:600}
 .insight{border-left:4px solid #1d4ed8;background:#f1f5fb;padding:10px 14px;margin-top:12px;border-radius:6px}.insight p{margin:2px 0}
@@ -35,6 +34,23 @@ th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 @media(max-width:520px){.tool{grid-template-columns:100px 1fr 60px}}
 .cards.five{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 .badge{display:inline-block;padding:6px 14px;border-radius:20px;font-weight:700;margin-bottom:12px}
+.pill.best{background:#dcfce7;color:#166534}.pill.brk{background:#fef3c7;color:#92400e}
+.hours{min-width:480px}.hours th,.hours td:first-child,.hours td:nth-child(n+3){white-space:nowrap}.hours td:nth-child(2){width:100%}
+.hours .track i.normal{background:#1d4ed8}.hours .track i.best{background:#15803d}.hours .track i.brk{background:#b45309}.hours .track i.low{background:#b91c1c}
+.head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.head h2{margin:0 6px 0 0}
+.tasks th{background:#f1f5f9}.tasks td:nth-child(n+2),.tasks th:nth-child(n+2){white-space:nowrap}
+.soon{color:#b45309;font-weight:600}
+.alert{border-left:4px solid #f59e0b;background:#fffbeb;border-radius:6px;padding:10px 14px;margin-top:10px}.alert p{margin:4px 0 0}
+.alert b{display:block}.alert small{font-weight:700;color:#92400e}.alert.high{border-color:#b91c1c;background:#fef2f2}.alert.high small{color:#991b1b}
+.closing{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;align-items:start}
+.note-card{border:1px solid;border-radius:10px;padding:12px 14px}.note-card h3{margin:0 0 6px;font-size:14px}
+.note-card ul{margin:0;padding-left:18px}.note-card li{margin:4px 0}
+.note-card.good-card{background:#f0fdf4;border-color:#bbf7d0}.good-card h3{color:#166534}
+.note-card.improve-card{background:#fffbeb;border-color:#fde68a}.improve-card h3{color:#92400e}
+.note-card.action-card,.note-card.trend-card{background:#eff6ff;border-color:#bfdbfe}.action-card h3,.trend-card h3{color:#1e40af}
+.trend-card{margin-top:12px}.trend-card p{margin:0}
+.ai-off{color:#94a3b8;font-style:italic}ul.ai-off{list-style:none;padding-left:0}
+.foot{font-size:12px;color:#64748b;margin:8px 0 0}
 .badge.good{background:#dcfce7}.badge.warn{background:#fef3c7;color:#92400e}.badge.bad{background:#fee2e2}
 .card.bad{border-top-color:#b91c1c}.bad .meter i{background:#b91c1c}
 .meter{height:6px;background:#e5e9f0;border-radius:3px;margin:6px 0}.meter i{display:block;height:100%;border-radius:3px;background:#15803d}.warn .meter i{background:#b45309}
@@ -50,7 +66,7 @@ th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}main{max-width:none;padding:0}
 select,button,#msg,#load{display:none!important}section{break-inside:avoid}}
 </style>
-<main><header><div class="kicker">Daily Performance Report</div><h1 id="who">Select an employee</h1><div id="meta"></div>
+<main><header><div class="kicker">Daily Performance Report</div><h1 id="who">Select An Employee</h1><div id="meta"></div>
 <div class="controls"><select id="emp" aria-label="Employee"></select><select id="day" aria-label="Date"></select><button id="go">Generate</button><button id="pdf" hidden>Download PDF</button></div>
 <div id="msg" role="status"></div></header><div id="load" role="status" aria-label="Loading report" hidden></div><div id="out"></div></main>
 <script>
@@ -58,34 +74,42 @@ const $=id=>document.getElementById(id);
 const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const hm=m=>m==null?'—':(m>=60?Math.floor(m/60)+'h ':'')+Math.round(m%60)+'m';
 const table=(h,rows)=>rows.length?`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`:'<p>None.</p>';
-const sec=(title,body,slot)=>`<section><h2>${title}</h2>${body}${slot?`<p class="note" data-t="${slot}"></p>`:''}</section>`;
+const sec=(title,body)=>`<section><h2>${title}</h2>${body}</section>`;
 async function api(url,body){const r=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'Request failed');return d}
+const aiBox=(head,note)=>`<div class="insight"><p><b data-ai="${head}"></b></p><p data-ai="${note}"></p></div>`;
+const AI_OFF='AI text is unavailable. Check Ollama, then click Generate again.';
+// Until its text arrives, each slot says that it is being written.
+const waitAi=()=>document.querySelectorAll('[data-ai]').forEach(e=>{e.classList.add('ai-off');e.innerHTML=e.tagName=='UL'?'<li>Writing…</li>':'Writing…'});
+function fillAi(text){document.querySelectorAll('[data-ai]').forEach(e=>{const k=e.dataset.ai;if(!(k in text))return;const v=text[k];
+ const off=v==null;e.classList.toggle('ai-off',off);
+ if(off)e.innerHTML=e.tagName=='UL'?`<li>${AI_OFF}</li>`:AI_OFF;
+ else if(Array.isArray(v))e.innerHTML=v.map(x=>e.tagName=='UL'?`<li>${esc(x)}</li>`:`<p>${esc(x)}</p>`).join('');
+ else e.textContent=v})}
 function metricsSection(r){
- return sec('Key Metrics',table(['Metric','Today','Target','7-Day Avg','Change vs Avg','Against Target'],r.metric_rows.map(m=>[m.name,
+ return sec('Key Metrics',table(['Metric','Today','Target','7-Day Avg','Change Vs Avg','Against Target'],r.metric_rows.map(m=>[m.name,
   `<span class="${m.met==null?'':m.met?'good':'bad'}">${esc(m.today)}</span>`,esc(m.target),esc(m.avg),
   `<span class="${m.trend}">${esc(m.change)}</span>`,`<span class="${m.met==null?'':m.met?'good':'bad'}">${m.met==null?'—':(m.met?'✓ ':'✗ ')+esc(m.gap)}</span>`]))
-  +`<p class="note">Green is better or on target. Red is worse or off target.</p><div class="insight"><p><b>${esc(r.metric_verdict)}</b></p><p data-t="metrics_note"></p></div>`)}
+  +`<p class="note">Green is better or on target. Red is worse or off target.</p>${aiBox('metrics_headline','metrics_note')}`)}
 function progressSection(r){
  const p=r.progress;
  const time=(title,x)=>{const n=x.expected_min?Math.round(100*x.worked_min/x.expected_min):0;
-  return `<div class="card ${n<100?'warn':''}">${title}<b>${hm(x.worked_min)}</b><div class="meter"><i style="width:${Math.min(n,100)}%"></i></div><span>of ${hm(x.expected_min)} (${n}%)</span></div>`};
- const count=(title,key)=>`<div class="card ${p.month[key]?'warn':''}">${title}<b>${p.month[key]}</b><span>this month, ${p.week[key]} this week</span></div>`;
+  return `<div class="card ${n<100?'warn':''}">${title}<b>${hm(x.worked_min)}</b><div class="meter"><i style="width:${Math.min(n,100)}%"></i></div><span>Of ${hm(x.expected_min)} (${n}%)</span></div>`};
+ const count=(title,key)=>`<div class="card ${p.month[key]?'warn':''}">${title}<b>${p.month[key]}</b><span>This Month, ${p.week[key]} This Week</span></div>`;
  const bars=r.month_days.map(d=>`<div class="d" title="${d.date}: ${hm(d.worked_min)} of ${hm(d.expected_min)}${d.late_min?', '+d.late_min+' min late':''}"><div class="col"><i class="${d.worked_min<d.expected_min?'short':''}" style="height:${d.expected_min?Math.min(100,100*d.worked_min/d.expected_min):0}%"></i></div><div class="dot ${d.late_min?'late':''}"></div>${d.date.slice(8)}</div>`).join('');
  return sec('Progress & Punctuality',`<div class="cards">${time('This Week',p.week)}${time('This Month',p.month)}${count('Late Days','late_days')}${count('Short Days','short_days')}</div>
-  <div class="days">${bars}</div><p class="note">Each bar is one recorded day: green met expected hours, amber fell short. A red dot marks a late start.</p><div class="insight"><p data-t="progress_note"></p></div>`)}
+  <div class="days">${bars}</div><p class="note">Each bar is one recorded day: green met expected hours, amber fell short. A red dot marks a late start.</p><div class="insight"><p data-ai="progress_note"></p></div>`)}
 const ord=n=>n+((n%100>=11&&n%100<=13)?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th'));
 function rankSection(r){
  const s=r.rank_summary;if(!s)return sec('Your Rank','<p>Unavailable.</p>');
  const low=r.limits.low;
- const card=(title,x,when)=>`<div class="card ${x.score>=s.target?'':x.score<low?'bad':'warn'}">${title}<b>${ord(x.rank)}</b><span>of ${x.of} active ${when}</span>
+ const card=(title,x,when)=>`<div class="card ${x.score>=s.target?'':x.score<low?'bad':'warn'}">${title}<b>${ord(x.rank)}</b><span>Of ${x.of} Active ${when}</span>
   <div class="meter"><i style="width:${Math.min(x.score,100)}%"></i></div><span>Score ${x.score}% | Group ${x.average}% | Top ${x.highest}%</span></div>`;
- return sec('Your Rank',`<div class="badge ${s.tone}">${s.badge}</div><div class="cards">${card('Today',r.rank.today,'on this date')}${card('This Week',r.rank.week,'this week')}${card('This Month',r.rank.month,'this month')}</div>
+ return sec('Your Rank',`<div class="badge ${s.tone}">${s.badge}</div><div class="cards">${card('Today',r.rank.today,'On This Date')}${card('This Week',r.rank.week,'This Week')}${card('This Month',r.rank.month,'This Month')}</div>
   <p class="note">Ranked by productivity score among everyone active in each period. No names of others are shown.</p>
-  <div class="insight"><p><b>${esc(s.verdict)}</b></p><p data-t="rank_note"></p></div>`)}
-const title=v=>String(v??'—').replace(/(^|[\s_-])([a-z])/g,(m,a,b)=>(a=='_'?' ':a)+b.toUpperCase());
+  ${aiBox('rank_headline','rank_note')}`)}
+const title=v=>String(v??'—').replace(/^todo$/,'to do').replace(/(^|[\s_-])([a-z])/g,(m,a,b)=>(a=='_'?' ':a)+b.toUpperCase());
 const day=d=>d?new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short'}):'—';
-const insight=(line,slot)=>`<div class="insight"><p><b>${esc(line)}</b></p><p data-t="${slot}"></p></div>`;
 function daySection(r){
  const min=t=>+t.slice(0,2)*60+ +t.slice(3),clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
  const k=r.key_metrics,first=min(k.arrival),last=min(k.leaving),from=Math.min(first,r.day_values.shift_start),span=Math.max(last-from,1);
@@ -99,13 +123,13 @@ function daySection(r){
   <div class="axis">${[0,1,2,3,4].map(i=>`<span>${clock(Math.round(from+span*i/4))}</span>`).join('')}</div>
   <div class="legend">${Object.entries(name).map(([t,n])=>`<span><i class="${t}"></i>${n}</span>`).join('')}</div>`;
  const rows=r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(title(t.priority)),esc(title(t.status)),day(t.due),hm(t.min)]);
- return sec('Your Day',bar+table(['Project','Task','Priority','Status','Due','Time'],rows)+'<p id="themes"></p>'+insight(r.day_line,'day_note'))}
+ return sec('Your Day',bar+table(['Project','Task','Priority','Status','Due','Time'],rows)+'<p id="themes"></p>'+aiBox('day_headline','day_note'))}
 function activitiesSection(r){
  const t=r.top_activities;
   const share=n=>`<div class="share"><u><i style="width:${n}%"></i></u>${n||'<1'}%</div>`;
  const rows=t.apps.map(a=>[esc(a.app),`<span class="pill ${pill(a.category)}" data-app="${esc(a.app)}">${esc(title(a.category))}</span>`,hm(a.min),share(a.share),hm(a.avg_min)]);
  return sec('Top Activities',table(['App','Category','Time','Share','7-Day Avg'],rows)
-  +`<p id="totals">${totals(t.categories)}</p>`+insight(r.activities_line,'activities_note'))}
+  +`<p id="totals">${totals(t.categories)}</p>`+aiBox('activities_headline','activities_note'))}
 const pill=c=>({Work:'cwork','Non-work':'cnon'})[c]||'';
 const totals=c=>[['Work','Work','cwork'],['Non-Work','Non-work','cnon'],['Unclassified','Unclassified','']]
  .filter(([,k])=>k!='Unclassified'||c[k]).map(([n,k,cls])=>`<span class="pill ${cls}">${n}: ${c[k]?hm(c[k]):'0m'}</span>`).join(' ');
@@ -113,48 +137,78 @@ const barRow=(label,value,pct,cls='')=>`<div class="tool"><span>${esc(label)}</s
 function aiSection(r){
  const a=r.ai_usage;
  const bars=Object.entries(a.tools).map(([n,m])=>barRow(n,hm(m),a.total_min?100*m/a.total_min:0)).join('');
- return sec('AI Tool Usage',bars+insight(r.ai_line,'apps_note'))}
+ return sec('AI Tool Usage',bars+aiBox('apps_headline','apps_note'))}
 function idleSection(r){
  const d=r.idle,long=d.top_3[0],taken=d.lunch_min+d.tea_min;
- const type=b=>b.kind?title(b.kind)+(b.idle_min?` + ${hm(b.idle_min)} idle`:''):'Idle';
+ const type=b=>b.kind?title(b.kind)+(b.idle_min?` + ${hm(b.idle_min)} Idle`:''):'Idle';
  const card=(t,v,sub)=>`<div class="card warn">${t}<b>${v}</b><span>${sub}</span></div>`;
- const buckets=[['Up to 5 min',0,5],['5-15 min',5,15],['15-30 min',15,30],['Over 30 min',30,1e9]].map(([n,lo,hi],i)=>{
+ const buckets=[['Up To 5 Min',0,5],['5-15 Min',5,15],['15-30 Min',15,30],['Over 30 Min',30,1e9]].map(([n,lo,hi],i)=>{
   const x=d.blocks.filter(b=>(b.min>lo||!lo)&&b.min<=hi),m=x.reduce((s,b)=>s+b.min,0);
   return barRow(`${n} (${x.length})`,hm(m),d.total_min?Math.min(100,100*m/d.total_min):0,'b'+i)}).join('');
- return sec('Idle Time Analysis',`<p>${esc(r.employee)} had ${hm(d.total_min)} of idle time, ${hm(d.after_break_min)} after removing lunch (${hm(d.lunch_min)}) and tea (${hm(d.tea_min)}).</p>
-  <div class="cards five">${card('Total Idle',hm(d.total_min),'all blocks')}${card('After Break',hm(d.after_break_min),hm(taken)+' of breaks removed')}${card('Intervals',d.intervals,'same list')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'no blocks')}${card('Pattern',d.pattern,'outside breaks')}</div>`
-  +(d.blocks.length?`<p><b>All Blocks by Length</b></p>${buckets}<p><b>Longest Blocks</b></p>`+table(['Start (IST)','End (IST)','Duration','Type','Visual'],d.top_3.map(b=>[b.start,b.end,hm(b.min),type(b),`<i class="blk ${b.min>15&&!b.kind?'long':''}"></i>`])):'')
-  +insight(r.idle_line,'idle_note'))}
+ return sec('Idle Time Analysis',`<p data-ai="idle_summary"></p>
+  <div class="cards five">${card('Total Idle',hm(d.total_min),'All Blocks')}${card('After Break',hm(d.after_break_min),hm(taken)+' Of Breaks Removed')}${card('Intervals',d.intervals,'Same List')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'No Blocks')}${card('Pattern',d.pattern,'Outside Breaks')}</div>`
+  +(d.blocks.length?`<p><b>All Blocks By Length</b></p>${buckets}<p><b>Longest Blocks</b></p>`+table(['Start (IST)','End (IST)','Duration','Type','Visual'],d.top_3.map(b=>[b.start,b.end,hm(b.min),type(b),`<i class="blk ${b.min>15&&!b.kind?'long':''}"></i>`])):'')
+  +aiBox('idle_headline','idle_note'))}
+function hoursSection(r){
+ const s=r.hour_summary;
+ const kind=h=>h.best?['best','Best']:h.level=='low'?['low','Low']:h.brk?['brk',title(h.brk)]:['normal',title(h.level)];
+ const pill={best:'best',low:'cnon',brk:'brk',normal:''};
+ const change=c=>c==null?'—':c?`<span class="${c>0?'good':'bad'}">${c>0?'▲':'▼'} ${Math.abs(c)}</span>`:'No change';
+ const rows=r.hours.map(h=>{const [cls,name]=kind(h);return [esc(h.label),
+  `<div class="track"><i class="${cls}" style="width:${h.pct}%"></i></div>`,`${h.pct}% (${h.active_min}m)`,change(h.change),`<span class="pill ${pill[cls]}">${esc(name)}</span>`]});
+ return `<section><div class="head"><h2>Peak &amp; Low Hours</h2><span class="pill cwork">${s.peak_count} Peak</span><span class="pill ${s.low.length?'cnon':''}">${s.low.length} Low</span></div>
+  <div class="hours">${table(['Hour','Activity','Active','Vs 7-Day','Status'],rows)}</div><p class="foot">Low = under ${r.limits.low}%. Partial hours use only the minutes available.</p>${aiBox('hours_headline','hours_note')}</section>`}
+function tasksSection(r){
+ const n=d=>d==1?'1 Day':d+' Days';
+ const state=d=>d==null?'Set A Date':d<0?`<span class="bad">Overdue ${n(-d)}</span>`:`<span class="soon">${d?'Due In '+n(d):'Due Today'}</span>`;
+ const rows=r.tasks_due.map(t=>[esc(t.task),esc(title(t.priority)),t.due?day(t.due):'No Date',state(t.days_left)]);
+ return sec('Overdue &amp; Upcoming Tasks',`<div class="tasks">${table(['Task','Priority','Due','State'],rows)}</div>`+aiBox('tasks_headline','tasks_note'))}
+function alertTitle(a){
+ if(a.type=='low_hours')return `Low Activity: ${a.hours.length} ${a.hours.length==1?'Hour':'Hours'}`;
+ return `${a.type=='late_start'?'Late Start':'Idle After Break'}: ${hm(a.value_min)}`}
+function alertsSection(r){
+ const cards=r.alerts.map(a=>`<div class="alert ${a.level=='High'?'high':''}"><small>${a.level}</small><b>${alertTitle(a)}</b><p data-ai="${a.type}"></p></div>`).join('');
+ return `<section><div class="head"><h2>Alerts</h2><span class="pill">${r.alerts.length} Total</span></div>${cards||'<p>No Alerts Today.</p>'}</section>`}
+function closingSection(r){
+ const card=(cls,name,key)=>`<div class="note-card ${cls}"><h3>${name}</h3><ul data-ai="${key}"></ul></div>`;
+ return sec('Closing Notes',`<div class="closing">${card('good-card','Strengths Today','strengths')}${card('improve-card','Needs Improvement','improve')}${card('action-card','Recommended Actions','action')}</div>
+  <div class="note-card trend-card"><h3>Trend Summary</h3><p data-ai="trend"></p></div>
+  <p class="foot">Generated at ${esc(r.generated_at)}. This is an informational automated report.</p>`)}
 function render(r){
   $('who').textContent=r.employee;$('meta').textContent=`Date: ${r.date} | Tenant: ${r.tenant}`;
- $('out').innerHTML=sec('Executive Summary',r.summary_lines.map(x=>`<p>${esc(x)}</p>`).join('')+'<p data-t="summary"></p>')
+ $('out').innerHTML=sec('Executive Summary','<div data-ai="executive_summary"></div>')
  +metricsSection(r)+progressSection(r)
  +rankSection(r)
  +daySection(r)
  +activitiesSection(r)
  +aiSection(r)
  +idleSection(r)
- +sec('Peak & Low Hours',table(['Hour','Activity','',''],r.hours.map(h=>[h.hour+':00',`<div class="bar ${h.level}" style="width:${h.pct*2}px"></div>`,h.pct+'% ('+h.active_min+'m)',h.level])),'hours_note')
- +sec('Break Tip','','break_tip')
- +sec('Overdue & Upcoming Tasks',table(['Task','Priority','Due','State'],r.tasks_due.map(t=>[esc(t.task),esc(t.priority),esc(t.due),t.days_left==null?'No date':t.days_left<0?`Overdue ${-t.days_left} days`:`Due in ${t.days_left} days`])),'tasks_note')
- +sec('Alerts',table(['Alert','Value','Limit'],r.alerts.map(a=>[a.type.replaceAll('_',' '),a.value_min!=null?a.value_min+' min':a.hours.map(h=>h+':00').join(', '),a.limit_min!=null?a.limit_min+' min':'—'])),'alerts_note')
- +sec('Closing Notes',['strengths','improve','action'].map(x=>`<p><b>${{strengths:'Strengths',improve:'Needs Improvement',action:'Recommended Action'}[x]}:</b> <span data-t="${x}"></span></p>`).join('')+`<p>Active time ${hm(r.trend.active_min)}; previous day ${hm(r.trend.previous_day_min)}; average of ${r.trend.days_in_average} days ${hm(r.trend.average_min)}.</p>`)}
+ +hoursSection(r)
+ +sec('Break Tip','<p class="note" data-ai="break_tip"></p>')
+ +tasksSection(r)
+ +alertsSection(r)
+ +closingSection(r)}
 async function loadDates(){$('day').innerHTML=(await api(`/employees/${$('emp').value}/dates`)).map(d=>`<option>${d}</option>`).join('')}
 const fail=e=>$('msg').textContent=e.message;
-const clear=()=>{$('who').textContent='Select an employee';$('meta').textContent='';$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
+const clear=()=>{$('who').textContent='Select An Employee';$('meta').textContent='';$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
 $('emp').onchange=()=>{clear();loadDates().catch(fail)};
 $('day').onchange=clear;
 $('pdf').onclick=()=>window.print();
 const lock=on=>['emp','day','go'].forEach(i=>$(i).disabled=on);
 $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').value};clear();lock(true);$('load').hidden=false;$('out').hidden=true;
  try{const r=await api('/reports',body);if(r.status!='ok'){$('msg').textContent=r.status;return}
-  const t=await api('/reports/text',body);
-  render(r);
-  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t.text[e.dataset.t]||'');
-  document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
-  $('totals').innerHTML=totals(t.category_totals);
-  if(t.themes.length)$('themes').textContent='Work themes: '+t.themes.join(', ');
-  document.title=`Report - ${r.employee} - ${r.date}`;$('out').hidden=false;$('pdf').hidden=false}
+  // Figures show at once. The AI text follows, one part at a time.
+  render(r);waitAi();$('load').hidden=true;$('out').hidden=false;
+  for(const group of ['overview','apps','day','closing']){
+   $('msg').textContent='Writing the AI text…';
+   let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
+   if(t.text)fillAi(t.text);
+   if(t.categories){document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
+    $('totals').innerHTML=totals(t.category_totals);
+    if(t.themes.length)$('themes').textContent='Work Themes: '+t.themes.join(', ')}}
+  // Anything still waiting belongs to a request that failed.
+  fillAi(Object.fromEntries([...document.querySelectorAll('[data-ai]')].filter(e=>e.textContent=='Writing…').map(e=>[e.dataset.ai,null])));
+  $('msg').textContent='';document.title=`Report - ${r.employee} - ${r.date}`;$('pdf').hidden=false}
  catch(e){clear();fail(e)}finally{$('load').hidden=true;lock(false)}};
 api('/employees').then(l=>{$('emp').innerHTML=l.map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('');return loadDates()}).catch(fail);
 </script></html>

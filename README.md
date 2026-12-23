@@ -17,7 +17,7 @@ One page: pick an employee and a date, then Generate. Code calculates every numb
     cp .env.example .env               # then edit DB_URL
     uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-Open http://127.0.0.1:8000 . Without Ollama the report still works, with template text.
+Open http://127.0.0.1:8000 . Without Ollama the figures still show, but the written text is marked unavailable.
 
 ## 4. Check it
 - `pip install pytest && python -m pytest -q`
