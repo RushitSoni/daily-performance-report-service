@@ -3,6 +3,7 @@ import json, logging, re
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from app.data import queries as q
+from app.metrics import breaks as br
 
 # Defaults only; build() replaces them with the database settings.
 BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN = 60, 1, 30, 60, 30
@@ -234,10 +235,10 @@ def build(c, user, day, categories=None):
         length = (b - a).total_seconds()
         blocks.append(dict(start=clock(a), end=clock(b), min=mins(length), kind=kind,
                            break_min=mins(used), idle_min=mins(length - used)))
-    low_by_hour = defaultdict(list)
-    for x in list(hist.values())[:-1]:
-        for h in hours(x):
-            if 12 <= h["hour"] < 15: low_by_hour[h["hour"]].append(h["pct"])
+    recent_days = day - timedelta(days=br.DAYS)
+    tips = safe(lambda: br.suggest(
+        [hist[d] for d in sorted(hist) if recent_days <= d < day], hours, dict(lunch=LUNCH_MIN, tea=TEA_MIN),
+        q.logged_breaks(c, user, recent_days, day - timedelta(days=1))))
 
     upcoming = []
     for t in safe(lambda: q.open_tasks(c, user)) or []:
@@ -307,7 +308,7 @@ def build(c, user, day, categories=None):
                   tea_min=sum(x["break_min"] for x in blocks if x["kind"] == "tea")),
         hours=hrs,
         hour_summary=hour_summary,
-        break_tip_hour=min(low_by_hour, key=lambda h: sum(low_by_hour[h])/len(low_by_hour[h])) if low_by_hour else None,
+        break_tips=tips,
         tasks_due=upcoming, alerts=alerts,
         trend=dict(active_min=mins(f["active"]), previous_day_min=mins(prev["active"]) if prev else None,
                    previous_date=str(prev["first"].date()) if prev else None,

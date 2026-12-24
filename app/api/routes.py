@@ -8,11 +8,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from app import config
 from app.data import queries as q
+from app.metrics import breaks as br
 from app.facts.builder import (classify, day_facts, idle_pattern, metric_rows, overview_facts,
                                 rank_summary, section_facts)
 from app.llm import client as llm
 from app.metrics.report import build
-from app.validate.schema import Day, Overview, Sections
+from app.validate.schema import BreakTips, Day, Overview, Sections
 
 router = APIRouter()
 _engine = None
@@ -59,7 +60,7 @@ def reports(a: Ask): return figures(a)
 @router.post("/reports/text/{group}")
 def text(group: str, a: Ask):
     """AI text for one part of the page, so each part appears as soon as it is written."""
-    if group not in ("overview", "apps", "day", "closing"): raise HTTPException(404, "Unknown text group.")
+    if group not in ("overview", "apps", "day", "break", "closing"): raise HTTPException(404, "Unknown text group.")
     r = figures(a)
     if r["status"] != "ok": return {"text": {}}
     if group == "apps":
@@ -68,6 +69,16 @@ def text(group: str, a: Ask):
         extra = llm.insights(r["your_day"]["window_titles"], unknown)
         chosen, totals = classify(apps, extra["categories"] if extra else {})
         return {"themes": extra["themes"] if extra else [], "categories": chosen, "category_totals": totals}
+    if group == "break":
+        tips = r["break_tips"]
+        if not tips or not tips["slots"]: return {"text": {}}
+        out, ai = br.template(tips), llm.write(BreakTips, br.facts(r["employee"], tips))
+        for s in tips["slots"]:
+            tip, why = ai[f"{s['kind']}_tip"], ai[f"{s['kind']}_why"]
+            # Use the model's words only when they keep the time that the code chose.
+            if tip and why and s["time"] in tip:
+                out.update({f"{s['kind']}_tip": tip, f"{s['kind']}_why": why})
+        return {"text": out}
     if group == "overview": return {"text": llm.write(Overview, overview_facts(r, config.TARGETS))}
     if group == "day": return {"text": llm.write(Day, day_facts(r))}
     return {"text": llm.write(Sections, section_facts(r))}

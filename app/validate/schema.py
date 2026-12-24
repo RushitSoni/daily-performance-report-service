@@ -23,7 +23,12 @@ class Day(BaseModel):
     idle_summary: str
     idle_headline: str
     idle_note: str
-    break_tip: str
+
+class BreakTips(BaseModel):
+    lunch_tip: str
+    lunch_why: str
+    tea_tip: str
+    tea_why: str
 
 class Sections(BaseModel):
     hours_headline: str
@@ -44,7 +49,8 @@ def required_fields(model, facts: dict) -> set:
     """Fields that must not be empty for these facts."""
     need = set(model.model_fields)
     if model is Overview and not facts["rank"]: need -= {"rank_headline", "rank_note"}
-    if model is Day and not facts["break_tip_hour"]: need -= {"break_tip"}
+    if model is BreakTips:
+        need = {f"{k}_{x}" for k in ("lunch", "tea") if facts[k] for x in ("tip", "why")}
     if model is Sections:
         need -= {"late_start", "idle_after_break", "low_hours"} - set(facts["alerts"])
         if not facts["tasks"]: need -= {"tasks_note"}

@@ -50,7 +50,8 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - Lunch = longest gap of 20+ minutes starting 12:00-16:00, counted as break up to the lunch allowance (45 min).
 - Tea = longest gap starting from 16:00, counted up to the tea allowance (15 min).
 - Idle after break = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
-- Expected hours = shift length minus both allowances. `user_breaks_daily` is not used.
+- Expected hours = shift length minus both allowances. `user_breaks_daily` is used only by the break tip.
+- Break tip: the 28 days before the report date, skipping days with a row over 1 hour; at least 5 days needed.
 - Week, month and rank count only days that have activity.
 - Review the starter app categories; browsers are marked Work.
 

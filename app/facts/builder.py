@@ -141,7 +141,7 @@ def longest_stretch(r):
     return {"from": a, "to": z, "length": hm(to_min(z) - to_min(a))}
 
 def day_facts(r):
-    """Facts for your day, activities, AI use, idle time and the break tip."""
+    """Facts for your day, activities, AI use and idle time."""
     k, i, ai = r["key_metrics"], r["idle"], r["ai_usage"]
     part = defaultdict(int)
     for b in i["blocks"]:
@@ -150,7 +150,6 @@ def day_facts(r):
             part["before 12:00" if h < 12 else "12:00 to 16:00" if h < 16 else "after 16:00"] += b["idle_min"]
     block = lambda b: {"from": b["start"], "to": b["end"], "length": hm(b["min"]),
                        "type": b["kind"] or "idle", "idle_part": hm(b["idle_min"])}
-    tip = r["break_tip_hour"]
     return {
         "usual_period": "7-day average", "name": r["employee"], "arrival": k["arrival"], "leaving": k["leaving"],
         "longest_work_stretch": longest_stretch(r),
@@ -170,7 +169,6 @@ def day_facts(r):
                      after_breaks_compared_with_usual=compared(
                          i["after_break_min"], None if r["averages"]["after_break"] is None
                          else round(r["averages"]["after_break"]))),
-        "break_tip_hour": None if tip is None else f"{tip}:00",
     }
 
 def section_facts(r):

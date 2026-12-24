@@ -1,7 +1,7 @@
 import json, logging
 import httpx
 from app import config as cfg
-from app.validate.schema import Insights, Overview, Day, Sections, bad_fields
+from app.validate.schema import Insights, Overview, Day, Sections, BreakTips, bad_fields
 
 RULES = """You write the text of a daily work report in simple, neutral English.
 Use only the facts in the JSON. Copy numbers, percentages and times exactly. Never calculate, round
@@ -39,8 +39,7 @@ apps_note: analysis of ai_use only. Do not mention other apps.
 idle_summary: 1 or 2 sentences with total idle time, the part left after breaks, and lunch and tea.
 idle_headline: where in the day most idle time fell, or that there was none outside breaks.
 idle_note: what the idle pattern and block times suggest, and the change from usual. Blocks of type
-lunch or tea are breaks, except their idle_part.
-break_tip: 1 optional break suggestion based on break_tip_hour. Empty if it is null."""
+lunch or tea are breaks, except their idle_part."""
 
 SECTIONS = """hours_headline: the best full hour, the low hours (or that there are none) and the day average.
 hours_note: where activity dipped, whether a break explains it, and how the day and the lunch hour
@@ -56,7 +55,13 @@ action: 1 to 3 practical steps for the next working day, each tied to a point in
 trend: 1 or 2 sentences comparing active time with the previous recorded day and the average.
 Focus is the share of time on the longest task, so a high value alone is not a strength."""
 
-PROMPTS = {Overview: OVERVIEW, Day: DAY, Sections: SECTIONS}
+BREAKS = """Suggest break times to the person, as "you". They are optional.
+lunch_tip and tea_tip: 1 sentence that contains suggested_time copied exactly.
+lunch_why and tea_why: 2 or 3 sentences explaining the choice from the past trend: the quieter hour
+against the day, how often it was lowest, the usual break start and any calls. Use only what is present.
+Do not say that a break will improve results. Empty strings for a break that is null."""
+
+PROMPTS = {Overview: OVERVIEW, Day: DAY, Sections: SECTIONS, BreakTips: BREAKS}
 
 def ask(system, data, model, reject=None):
     """Returns a dict, or None when the model gives no usable answer."""

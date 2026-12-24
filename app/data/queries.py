@@ -7,6 +7,7 @@ def _all(c, sql, **p):
 def activity(c, user, start, end):
     return _all(c, """
       SELECT date, time, seconds, endTime, task_id, projectId, ActivityDetails AS details,
+             mic_active AS mic, cam_active AS cam,
              COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs,
              COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0) AS typed
       FROM store_activity_level
@@ -39,6 +40,10 @@ def off_days(c, user, start, end):
     r = _all(c, """SELECT date, is_on_leave, is_holiday FROM member_daily_stats
       WHERE member_id=:u AND date BETWEEN :s AND :e AND (is_on_leave=1 OR is_holiday=1)""", u=user, s=start, e=end)
     return {x["date"]: "Leave" if x["is_on_leave"] else "Holiday" for x in r}
+
+def logged_breaks(c, user, start, end):
+    return _all(c, """SELECT break_count, break_minutes FROM user_breaks_daily
+      WHERE user_id=:u AND date BETWEEN :s AND :e""", u=user, s=start, e=end)
 
 def tasks(c):
     return {r["id"]: r for r in _all(c, """SELECT t.id, t.task_title, t.priority, t.status, t.target_date, p.project_name

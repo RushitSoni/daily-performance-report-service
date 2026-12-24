@@ -63,6 +63,14 @@ th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 @keyframes spin{to{transform:rotate(360deg)}}
 [hidden]{display:none!important}
 @page{margin:12mm}
+section{box-shadow:0 1px 3px #0f172a0f}h2{color:#111a33}tr:hover td{background:#f8fafc}
+button:hover:not(:disabled){filter:brightness(1.1)}
+.brk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.brk-card{border:1px solid #fde68a;background:#fffdf5;border-radius:10px;padding:14px}
+.brk-time{font-size:22px;font-weight:700;margin-top:8px}.brk-tip{margin:4px 0;font-weight:600}
+.brk-label{font-size:12px;color:#64748b;margin:12px 0 2px}.brk-card .tool{grid-template-columns:60px 1fr 45px;font-size:13px}
+.track i.pick{background:#b45309}.track i.dim{background:#94a3b8}
+@media(max-width:520px){.brk-grid{grid-template-columns:1fr}}
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}main{max-width:none;padding:0}
 select,button,#msg,#load{display:none!important}section{break-inside:avoid}}
 </style>
@@ -163,6 +171,14 @@ function tasksSection(r){
  const state=d=>d==null?'Set A Date':d<0?`<span class="bad">Overdue ${n(-d)}</span>`:`<span class="soon">${d?'Due In '+n(d):'Due Today'}</span>`;
  const rows=r.tasks_due.map(t=>[esc(t.task),esc(title(t.priority)),t.due?day(t.due):'No Date',state(t.days_left)]);
  return sec('Overdue &amp; Upcoming Tasks',`<div class="tasks">${table(['Task','Priority','Due','State'],rows)}</div>`+aiBox('tasks_headline','tasks_note'))}
+function breakSection(r){
+ const b=r.break_tips;
+ if(!b||!b.slots.length)return sec('Break Tip',`<p class="note">${!b?'Unavailable.':b.days<5?`Not enough past data yet (${b.days} of 5 days needed).`:'No clear quiet time in the last 4 weeks.'}</p>`);
+ const h=n=>(n%12||12)+(n<12?' AM':' PM');
+ const slot=s=>`<div class="brk-card"><span class="pill brk">${title(s.kind)} · ${s.minutes} min</span><div class="brk-time">${esc(s.time)}</div>
+  <p class="brk-tip" data-ai="${s.kind}_tip"></p><p class="note" data-ai="${s.kind}_why"></p>
+  <p class="brk-label">Average activity by hour</p>${s.hours.map(x=>barRow(h(x.hour),x.pct+'%',x.pct,x.chosen?'pick':'dim')).join('')}</div>`;
+ return sec('Break Tip',`<div class="brk-grid">${b.slots.map(slot).join('')}</div><p class="foot">Optional suggestion, based on ${b.days} recorded days in your last 4 weeks.</p>`)}
 function alertTitle(a){
  if(a.type=='low_hours')return `Low Activity: ${a.hours.length} ${a.hours.length==1?'Hour':'Hours'}`;
  return `${a.type=='late_start'?'Late Start':'Idle After Break'}: ${hm(a.value_min)}`}
@@ -184,7 +200,7 @@ function render(r){
  +aiSection(r)
  +idleSection(r)
  +hoursSection(r)
- +sec('Break Tip','<p class="note" data-ai="break_tip"></p>')
+ +breakSection(r)
  +tasksSection(r)
  +alertsSection(r)
  +closingSection(r)}
@@ -199,7 +215,7 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
  try{const r=await api('/reports',body);if(r.status!='ok'){$('msg').textContent=r.status;return}
   // Figures show at once. The AI text follows, one part at a time.
   render(r);waitAi();$('load').hidden=true;$('out').hidden=false;
-  for(const group of ['overview','apps','day','closing']){
+  for(const group of ['overview','apps','day','break','closing']){
    $('msg').textContent='Writing the AI text…';
    let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
    if(t.text)fillAi(t.text);

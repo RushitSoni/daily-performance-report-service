@@ -21,4 +21,4 @@ def test_compared_uses_time_for_a_tiny_base():
 
 def test_optional_fields():
     assert "rank_note" not in required_fields(Overview, dict(rank=None))
-    assert "break_tip" not in required_fields(Day, dict(break_tip_hour=None))
+    assert "day_note" in required_fields(Day, {})
