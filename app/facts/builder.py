@@ -118,7 +118,7 @@ def overview_facts(r, targets):
         "expected": hm(k["expected_min"]), "attendance": f'{k["attendance"]["today"]}%',
         "main_task": dict(task=task["task"], priority=task["priority"], time=hm(task["min"])),
         "main_apps": s["main_apps"], "window_titles": [t[:80] for t in r["your_day"]["window_titles"][:6]],
-        "lateness": dict(minutes_late_today=k["late"]["today"], late_days_in_a_row=s["late_streak"],
+        "lateness": dict(minutes_late_today=k["late"]["today"], recorded_days_late_in_a_row=s["late_streak"],
                          recorded_days=s["recent_days"], late_days=s["late_days"],
                          average_delay_minutes=s["avg_delay"]),
         "measures": [dict(name=m["name"], today=m["today"], usual=m["avg"], target=m["target"],
@@ -129,6 +129,8 @@ def overview_facts(r, targets):
                                off_target_and_worse=[m["name"] for m in missed if m["trend"] == "bad"]),
         "week": period_facts(r["progress"]["week"]), "month": period_facts(r["progress"]["month"]),
         "recorded_days_this_month": len(r["month_days"]),
+        "today_position": None if not r["rank"] else
+            "last" if r["rank"]["today"]["rank"] == r["rank"]["today"]["of"] > 1 else "not last",
         "rank": None if not r["rank"] else dict(r["rank"], target_score=targets["productivity"],
                                                 low_score_limit=r["limits"]["low"]),
     }
@@ -171,6 +173,14 @@ def day_facts(r):
                          else round(r["averages"]["after_break"]))),
     }
 
+def breaks_explain_low(r):
+    """True only when recognised breaks cover at least half of the inactive time in the low hours."""
+    low = [h for h in r["hours"] if h["level"] == "low"]
+    inactive = sum(h["available_min"] - h["active_min"] for h in low)
+    hours = {h["hour"] for h in low}
+    taken = sum(b["break_min"] for b in r["idle"]["blocks"] if int(b["start"][:2]) in hours)
+    return bool(inactive) and 2 * taken >= inactive
+
 def section_facts(r):
     """Facts for the AI-written sections. All figures are ready to copy."""
     k, t, h, lim = r["key_metrics"], r["trend"], r["hour_summary"], r["limits"]
@@ -178,9 +188,11 @@ def section_facts(r):
     for a in r["alerts"]:
         if a["type"] == "low_hours":
             data = dict(low_hours=[hour_name(x) for x in a["hours"]], limit=f'under {a["limit_pct"]}% active',
-                        usual_low_hours_a_day=a["usual_count"])
+                        usual_low_hours_a_day=a["usual_count"],
+                        low_hours_today=len(a["hours"]))
         else:
-            data = dict(value=hm(a["value_min"]), limit=hm(a["limit_min"]), usual=hm(a["usual_min"]))
+            data = dict(value=hm(a["value_min"]), limit=hm(a["limit_min"]), usual=hm(a["usual_min"]),
+                        value_compared_with_usual=compared(a["value_min"], a["usual_min"]))
         alerts[a["type"]] = dict(data, level=a["level"], days_this_week=a["this_week"])
     previous = t["previous_day_min"]
     usual = None if t["days_in_average"] < 2 or t["average_min"] is None else round(t["average_min"])
@@ -194,6 +206,7 @@ def section_facts(r):
                           on_target=m["met"], gap=m["gap"], compared_with_usual=m["trend"] or "no change")
                      for m in r["metric_rows"]],
         "alerts": alerts,
+        "breaks_explain_low_hours": breaks_explain_low(r),
         "hours": [dict(hour=x["label"], active=f'{x["pct"]}%', level=x["level"],
                        compared_with_7_day=signed_points(x["change"])) for x in r["hours"]],
         "hour_summary": dict(best_full_hour=h["best_hour"], best_full_hour_active=f'{h["best_pct"]}%',
@@ -205,7 +218,7 @@ def section_facts(r):
                        overdue=None if x["days_left"] is None else x["days_left"] < 0,
                        days_from_report_date=None if x["days_left"] is None else abs(x["days_left"]))
                   for x in r["tasks_due"][:10]],
-        "open_task_count": len(r["tasks_due"]),
+        "tasks_overdue_undated_or_due_within_7_days": len(r["tasks_due"]),
         "trend": dict(active_today=hm(t["active_min"]), previous_recorded_day=hm(previous),
                       today_compared_with_previous=compared(t["active_min"], previous),
                       days_in_average=t["days_in_average"] if usual is not None else None, average=hm(usual),

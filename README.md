@@ -1,6 +1,6 @@
 # Daily Performance Report
 
-One page: pick an employee and a date, then Generate. Code calculates every number; a local model (Ollama) writes the text. Reports are not saved.
+One page: pick an employee and a date, then Generate. Code calculates every number; a local model (Ollama) writes all the descriptive text. Code checks that text and hides any field that fails. Reports are not saved.
 
 ## 1. Install (once)
 - Python 3.10 or newer, MariaDB or MySQL, [Ollama](https://ollama.com), Git.
@@ -39,7 +39,7 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 ## Layout
     app/api        routes              app/llm        Ollama calls and prompts
     app/data       all SQL             app/validate   output schema
-    app/metrics    calculations        app/fallback   template text
+    app/metrics    calculations                                  
     app/facts      facts for the model app/templates  report page
     sql/           new tables and read-only user
 
@@ -47,10 +47,11 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit (30 min) from `report_service.report_settings`.
 - Focus = time on the longest task / active time.
 - Idle = gaps between work rows of at least `settings.idle_time` minutes. Each active second is counted once.
-- Lunch = longest gap of 20+ minutes starting 12:00-16:00, counted as break up to the lunch allowance (45 min).
-- Tea = longest gap starting from 16:00, counted up to the tea allowance (15 min).
+- General windows are lunch 12:00-16:00 and tea 16:00-19:00, cut to the shift. A shift has a break only if it covers at least 1 hour of that window (see `app/metrics/windows.py`).
+- Lunch = longest gap of 20+ minutes starting in the lunch window, counted up to the lunch allowance (45 min).
+- Tea = longest gap starting in the tea window, counted up to the tea allowance (15 min).
 - Idle after break = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
-- Expected hours = shift length minus both allowances. `user_breaks_daily` is used only by the break tip.
+- Expected hours = shift length minus the allowances of the breaks that shift has. `user_breaks_daily` is used only by the break tip.
 - Break tip: the 28 days before the report date, skipping days with a row over 1 hour; at least 5 days needed.
 - Week, month and rank count only days that have activity.
 - Review the starter app categories; browsers are marked Work.

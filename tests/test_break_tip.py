@@ -20,7 +20,9 @@ def test_picks_the_quiet_hour():
 def test_needs_enough_days():
     assert tips(4)["slots"] == []
 
-def test_template_passes_the_checks():
+def test_model_break_text_is_checked():
     t = tips()
-    text = dict(br.template(t), tea_tip="", tea_why="")
-    assert bad_fields(text, br.facts("A", t), BreakTips) == set()
+    good = dict(lunch_tip=f"Consider lunch from {t['slots'][0]['time']}.", lunch_why="This hour is quieter.",
+                tea_tip="", tea_why="")
+    assert bad_fields(good, br.facts("A", t), BreakTips) == set()
+    assert bad_fields(dict(good, lunch_why="It is 97% quieter."), br.facts("A", t), BreakTips) == {"lunch_why"}

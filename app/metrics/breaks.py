@@ -1,8 +1,8 @@
 """Break suggestion from the 4 weeks before the report date. Code picks the times; the model only words them."""
 from statistics import median
+from app.metrics import windows as win
 
 DAYS, MIN_DAYS, MIN_DIP, FULL_HOUR = 28, 5, 5, 45
-WINDOWS = (("lunch", 12, 16), ("tea", 16, 19))
 
 def t12(m): return f"{m // 60 % 12 or 12}:{m % 60:02d} {'AM' if m < 720 else 'PM'}"
 
@@ -10,7 +10,7 @@ def usable(f):
     """Rows over 1 hour look like manual entries and would hide every quiet hour."""
     return all((e - s).total_seconds() <= 3600 for s, e, _ in f["pieces"])
 
-def suggest(past, hours, allowance, logged=()):
+def suggest(past, hours, allowance, logged=(), windows=None):
     past = [f for f in past if usable(f)]
     out = dict(days=len(past), slots=[], logged=None)
     if len(past) < MIN_DAYS: return out
@@ -21,8 +21,12 @@ def suggest(past, hours, allowance, logged=()):
     every = [v for d in per_day for v in d.values()]
     overall = round(sum(every) / len(every)) if every else 0
 
-    for kind, lo, hi in WINDOWS:
-        seen = {h: [d[h] for d in per_day if h in d] for h in range(lo, hi)}
+    free_from = 0  # tea must not overlap the suggested lunch
+    for kind, (lo, hi) in (win.GENERAL if windows is None else windows).items():
+        lo, latest = max(lo, free_from), hi - allowance[kind]
+        if latest < lo: continue
+        hours_in = [h for h in range(lo // 60, (hi + 59) // 60) if min(hi, h * 60 + 60) - max(lo, h * 60) >= 30]
+        seen = {h: [d[h] for d in per_day if h in d] for h in hours_in}
         avg = {h: round(sum(v) / len(v)) for h, v in seen.items() if len(v) >= max(MIN_DAYS, len(past) / 2)}
         if not avg: continue
 
@@ -40,6 +44,8 @@ def suggest(past, hours, allowance, logged=()):
         elif dip: start = quiet * 60
         elif usual is not None: start = usual
         else: continue
+        start = min(max(start, lo), latest)  # the whole break stays inside the window
+        free_from = start + allowance[kind]
 
         lowest = sum(quiet in d and d[quiet] == min(d[h] for h in avg if h in d)
                      and d[quiet] < max(d[h] for h in avg if h in d) for d in per_day)
@@ -52,22 +58,6 @@ def suggest(past, hours, allowance, logged=()):
 
 def hour_text(h): return f"{t12(h * 60)} to {t12(h * 60 + 60)}"
 
-def template(tips):
-    """Plain sentences, shown when the model gives no usable text."""
-    text, n = {}, tips["days"]
-    for s in tips["slots"]:
-        why = []
-        if s["dip"]:
-            why.append(f"From {hour_text(s['quiet_hour'])} your activity averaged {s['quiet_pct']}%, against "
-                       f"{s['day_pct']}% across the day. It was the lowest hour of that period on {s['lowest_days']} of {n} days.")
-        if s["usual_start"]:
-            why.append(f"You usually started this break around {s['usual_start']} ({s['break_days']} of {n} days).")
-        if s["call_days"]:
-            why.append(f"Calls were seen in that hour on {s['call_days']} of {n} days, so stay flexible.")
-        text[f"{s['kind']}_tip"] = f"Consider your {s['kind']} break from {s['time']}."
-        text[f"{s['kind']}_why"] = " ".join(why)
-    return text
-
 def facts(name, tips):
     """Ready-to-copy strings for the model."""
     n = tips["days"]
@@ -78,7 +68,7 @@ def facts(name, tips):
             quieter_hour=hour_text(s["quiet_hour"]) if s["dip"] else None,
             activity_in_that_hour=f"{s['quiet_pct']}%" if s["dip"] else None,
             activity_across_the_day=f"{s['day_pct']}%",
-            lowest_hour_on=f"{s['lowest_days']} of {n} days" if s["dip"] else None,
+            lowest_hour_on=f"{s['lowest_days']} of {n} days" if s["dip"] and s["lowest_days"] else None,
             usual_break_start=s["usual_start"],
             breaks_seen_on=f"{s['break_days']} of {n} days" if s["usual_start"] else None,
             calls_in_that_hour_on=f"{s['call_days']} of {n} days" if s["call_days"] else None)

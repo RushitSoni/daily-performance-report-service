@@ -45,6 +45,44 @@ class Sections(BaseModel):
 
 BANNED = re.compile(r"\b(continuous(ly)?|uninterrupted|exceptional(ly)?|critical(ly)?|risks?)\b", re.I)
 
+# Claims that can be checked against the facts. Each returns a reason, or None.
+SAME = re.compile(r"\b(match(es|ed|ing)?|same as|equal to|in line with|unchanged)\b", re.I)
+QTY = re.compile(r"\d+h(?: \d+m)?|\d+m\b|\d+(?:\.\d+)?%")
+THAN = re.compile(r"\b(higher|more|longer|greater|above|lower|less|shorter|fewer|below) than\b", re.I)
+UP = {"higher", "more", "longer", "greater", "above"}
+ROW = re.compile(r"(\d+)(?:st|nd|rd|th)?(?: \w+){0,2}? (?:days? in a row|consecutive|straight)", re.I)
+BLAME = re.compile(r"\b(break|lunch|tea)\b[^.]*\b(explains?|accounts? for|reason)\b|"
+                   r"\b(because of|due to|explained by)\b[^.]*\b(break|lunch|tea)\b", re.I)
+NEGATED = re.compile(r"\b(not|no|neither|cannot)\b|n't", re.I)
+
+def amount(q):
+    if q.endswith("%"): return float(q[:-1])
+    return sum(int(n) * (60 if unit == "h" else 1) for n, unit in re.findall(r"(\d+)([hm])", q))
+
+def false_claim(text: str, facts: dict):
+    lateness = facts.get("lateness") or {}
+    streak = lateness.get("recorded_days_late_in_a_row")
+    for s in re.split(r"(?<=[.!?])\s+", text):
+        if SAME.search(s) and not NEGATED.search(s) and len({amount(q) for q in QTY.findall(s)}) > 1:
+            return "it calls two different figures the same"
+        for m in THAN.finditer(s):
+            # "4h 1m higher than" states a difference, so there is nothing to compare.
+            if re.search(f"(?:{QTY.pattern}) $", s[:m.start()]): continue
+            a, b = QTY.findall(s[:m.start()]), QTY.findall(s[m.end():])
+            if not a or not b or a[-1].endswith("%") != b[0].endswith("%"): continue
+            x, y = amount(a[-1]), amount(b[0])
+            if x == y or (x > y) != (m[1].lower() in UP):
+                return f"{a[-1]} is not {m[1].lower()} than {b[0]}"
+        if streak is not None:
+            for n in ROW.findall(s):
+                if int(n) != streak: return f"the late days in a row are {streak}, not {n}"
+        if facts.get("breaks_explain_low_hours") is False and BLAME.search(s) and not NEGATED.search(s):
+            return "breaks do not explain the low hours"
+    if facts.get("today_position") == "last" and re.search(r"\b(high|top|strong) (position|rank)", text, re.I):
+        return "the position today is last"
+    if facts.get("tasks_overdue_undated_or_due_within_7_days") == 0 and re.search(r"\bno (open|pending) tasks\b", text, re.I):
+        return "only tasks overdue, undated or due within 7 days were checked"
+
 def required_fields(model, facts: dict) -> set:
     """Fields that must not be empty for these facts."""
     need = set(model.model_fields)
@@ -56,8 +94,8 @@ def required_fields(model, facts: dict) -> set:
         if not facts["tasks"]: need -= {"tasks_note"}
     return need
 
-def bad_fields(out: dict, facts: dict, model) -> set:
-    """Fields that are empty when needed, use a banned word or hold a number not in the facts."""
+def problems(out: dict, facts: dict, model) -> dict:
+    """{field: reason} for each field that must not be shown."""
     required = required_fields(model, facts)
     # Task titles are the user's own words, so they are not checked.
     names = [t["task"] for t in facts.get("tasks", []) + [facts.get("main_task") or {"task": None}] if t["task"]]
@@ -65,9 +103,17 @@ def bad_fields(out: dict, facts: dict, model) -> set:
         text = " ".join(v) if isinstance(v, list) else v
         for n in names: text = text.replace(n, "")
         return text
-    return {k for k, v in out.items()
-            if (k in required and not v) or BANNED.search(clean(v))
-            or not numbers_ok({k: clean(v)}, facts)}
+    found = {}
+    for k, v in out.items():
+        text = clean(v)
+        if k in required and not v: found[k] = "it is empty"
+        elif BANNED.search(text): found[k] = "it uses a banned word"
+        elif not numbers_ok({k: text}, facts): found[k] = "it has a number that is not in the facts"
+        elif reason := false_claim(text, facts): found[k] = reason
+    return found
+
+def bad_fields(out: dict, facts: dict, model) -> set:
+    return set(problems(out, facts, model))
 
 def numbers_ok(out: dict, facts: dict) -> bool:
     nums = lambda x: set(re.findall(r"\d+(?:\.\d+)?", json.dumps(x, default=str)))

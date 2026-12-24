@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from app.data import queries as q
 from app.metrics import breaks as br
+from app.metrics import windows as win
 
 # Defaults only; build() replaces them with the database settings.
 BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN = 60, 1, 30, 60, 30
@@ -61,14 +62,17 @@ def rankings(c, user, day, week, month):
                            average=round(sum(score.values()) / len(score), 1), highest=max(score.values()))
     return out
 
-def find_breaks(gaps):
-    """{gap index: (kind, break seconds)}. Lunch: longest gap of 20+ minutes starting 12:00-16:00.
-    Tea: longest gap starting from 16:00. Time over the allowance stays idle."""
+def find_breaks(gaps, windows=None):
+    """{gap index: (kind, break seconds)}. In each window, the longest gap that starts inside it
+    (lunch needs 20+ minutes). Time over the allowance stays idle."""
+    windows = win.GENERAL if windows is None else windows
     length = lambda i: (gaps[i][1] - gaps[i][0]).total_seconds()
     out = {}
-    lunch = [i for i, g in enumerate(gaps) if 12 <= g[0].hour < 16 and length(i) >= 20 * 60]
-    tea = [i for i, g in enumerate(gaps) if g[0].hour >= 16]
-    for kind, found, allowed in (("lunch", lunch, LUNCH_MIN), ("tea", tea, TEA_MIN)):
+    for kind, shortest, allowed in (("lunch", 20 * 60, LUNCH_MIN), ("tea", 0, TEA_MIN)):
+        if kind not in windows: continue
+        lo, hi = windows[kind]
+        found = [i for i, g in enumerate(gaps) if i not in out
+                 and lo <= g[0].hour * 60 + g[0].minute < hi and length(i) >= shortest]
         if found:
             i = max(found, key=length)
             out[i] = (kind, min(length(i), allowed * 60))
@@ -81,8 +85,10 @@ def day_figures(rows, start_at, end_at, idle_min):
     gaps = [(a[1], b[0]) for a, b in zip(p, p[1:]) if (b[0] - a[1]).total_seconds() >= idle_min * 60]
     idle = sum((e - s).total_seconds() for s, e in gaps)
     day = first.date()
-    breaks = find_breaks(gaps)
-    expected = (datetime.combine(day, time()) + end_at - (datetime.combine(day, time()) + start_at)).total_seconds() - BREAK_MIN * 60
+    windows = win.fit(int(start_at.total_seconds() // 60), int(end_at.total_seconds() // 60))
+    breaks = find_breaks(gaps, windows)
+    allowance = sum(dict(lunch=LUNCH_MIN, tea=TEA_MIN)[k] for k in windows)
+    expected = (datetime.combine(day, time()) + end_at - (datetime.combine(day, time()) + start_at)).total_seconds() - allowance * 60
     late = (first - (datetime.combine(day, time()) + start_at)).total_seconds() / 60
     by_task = group(p, lambda r: r["task_id"])
     return dict(pieces=p, gaps=gaps, first=first, last=last, active=active, idle=idle, expected=expected,
@@ -92,7 +98,7 @@ def day_figures(rows, start_at, end_at, idle_min):
         focus=round(100 * by_task[0][1] / active, 1),
         efficiency=round(min(100, sum(r.get("typed", 0) for r in rows) / (active / 60) / 50 * 100), 1),
         arrive_min=first.hour * 60 + first.minute, leave_min=last.hour * 60 + last.minute,
-        breaks=breaks, after_break=mins(idle - sum(s for _, s in breaks.values())),
+        breaks=breaks, windows=windows, after_break=mins(idle - sum(s for _, s in breaks.values())),
         shift_start=int(start_at.total_seconds() // 60), shift_end=int(end_at.total_seconds() // 60))
 
 def hours(f):
@@ -238,7 +244,7 @@ def build(c, user, day, categories=None):
     recent_days = day - timedelta(days=br.DAYS)
     tips = safe(lambda: br.suggest(
         [hist[d] for d in sorted(hist) if recent_days <= d < day], hours, dict(lunch=LUNCH_MIN, tea=TEA_MIN),
-        q.logged_breaks(c, user, recent_days, day - timedelta(days=1))))
+        q.logged_breaks(c, user, recent_days, day - timedelta(days=1)), f["windows"]))
 
     upcoming = []
     for t in safe(lambda: q.open_tasks(c, user)) or []:
@@ -281,6 +287,7 @@ def build(c, user, day, categories=None):
     return dict(
         employee=name, date=day, status="ok",
         limits=dict(low=LOW, peak=PEAK, idle=IDLE_LIMIT_MIN, brk=BREAK_MIN, lunch=LUNCH_MIN, tea=TEA_MIN, grace=GRACE_MIN),
+        break_kinds=list(f["windows"]),
         day_values={x: f[x] for x in ("efficiency", "arrive_min", "leave_min", "shift_start", "shift_end")},
         averages={x: avg(past, x) for x in ("efficiency", "arrive_min", "leave_min", "after_break")},
         month_days=[dict(date=str(d), worked_min=mins(x["active"]), expected_min=mins(x["expected"]), late_min=x["late"])

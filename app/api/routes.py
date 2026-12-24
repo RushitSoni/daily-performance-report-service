@@ -21,6 +21,7 @@ _engine = None
 class Ask(BaseModel):
     employee_id: int
     date: date
+    categories: dict[str, str] = {}  # the model's choices from the "apps" request
 
 def db(fn):
     global _engine
@@ -37,6 +38,9 @@ def figures(a: Ask):
         r = build(c, a.employee_id, a.date, q.categories(c))
         r["tenant"] = config.TENANT
         if r["status"] == "ok":
+            # Applies only to apps the database leaves unclassified, so tables and text agree.
+            top = r["top_activities"]
+            _, top["categories"] = classify(top["apps"], a.categories)
             r["rank_summary"] = rank_summary(r, config.TARGETS["productivity"])
             r["metric_rows"] = metric_rows(r, config.TARGETS)
             r["generated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -59,7 +63,7 @@ def reports(a: Ask): return figures(a)
 
 @router.post("/reports/text/{group}")
 def text(group: str, a: Ask):
-    """AI text for one part of the page, so each part appears as soon as it is written."""
+    """AI text for one part of the page. All sentences come from the model."""
     if group not in ("overview", "apps", "day", "break", "closing"): raise HTTPException(404, "Unknown text group.")
     r = figures(a)
     if r["status"] != "ok": return {"text": {}}
@@ -72,7 +76,8 @@ def text(group: str, a: Ask):
     if group == "break":
         tips = r["break_tips"]
         if not tips or not tips["slots"]: return {"text": {}}
-        out, ai = br.template(tips), llm.write(BreakTips, br.facts(r["employee"], tips))
+        ai = llm.write(BreakTips, br.facts(r["employee"], tips))
+        out = dict.fromkeys(ai)
         for s in tips["slots"]:
             tip, why = ai[f"{s['kind']}_tip"], ai[f"{s['kind']}_why"]
             # Use the model's words only when they keep the time that the code chose.

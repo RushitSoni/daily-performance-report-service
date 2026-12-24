@@ -215,11 +215,11 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
  try{const r=await api('/reports',body);if(r.status!='ok'){$('msg').textContent=r.status;return}
   // Figures show at once. The AI text follows, one part at a time.
   render(r);waitAi();$('load').hidden=true;$('out').hidden=false;
-  for(const group of ['overview','apps','day','break','closing']){
+  for(const group of ['apps','overview','day','break','closing']){
    $('msg').textContent='Writing the AI text…';
    let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
    if(t.text)fillAi(t.text);
-   if(t.categories){document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
+   if(t.categories){body.categories=t.categories;document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
     $('totals').innerHTML=totals(t.category_totals);
     if(t.themes.length)$('themes').textContent='Work Themes: '+t.themes.join(', ')}}
   // Anything still waiting belongs to a request that failed.
