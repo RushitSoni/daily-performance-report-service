@@ -6,12 +6,7 @@ DAYS, MIN_DAYS, MIN_DIP, FULL_HOUR = 28, 5, 5, 45
 
 def t12(m): return f"{m // 60 % 12 or 12}:{m % 60:02d} {'AM' if m < 720 else 'PM'}"
 
-def usable(f):
-    """Rows over 1 hour look like manual entries and would hide every quiet hour."""
-    return all((e - s).total_seconds() <= 3600 for s, e, _ in f["pieces"])
-
 def suggest(past, hours, allowance, logged=(), windows=None):
-    past = [f for f in past if usable(f)]
     out = dict(days=len(past), slots=[], logged=None)
     if len(past) < MIN_DAYS: return out
     if logged:

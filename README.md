@@ -17,7 +17,7 @@ One page: pick an employee and a date, then Generate. Code calculates every numb
     cp .env.example .env               # then edit DB_URL
     uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-Open http://127.0.0.1:8000 . Without Ollama the figures still show, but the written text is marked unavailable.
+Open http://127.0.0.1:8000 . Without Ollama the figures still show, without the written text.
 
 ## 4. Check it
 - `pip install pytest && python -m pytest -q`
@@ -52,7 +52,7 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - Tea = longest gap starting in the tea window, counted up to the tea allowance (15 min).
 - Idle after break = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
 - Expected hours = shift length minus the allowances of the breaks that shift has. `user_breaks_daily` is used only by the break tip.
-- Break tip: the 28 days before the report date, skipping days with a row over 1 hour; at least 5 days needed.
+- Break tip: the 28 days before the report date; at least 5 days needed.
 - Week, month and rank count only days that have activity.
 - Review the starter app categories; browsers are marked Work.
 
