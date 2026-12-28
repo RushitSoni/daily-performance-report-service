@@ -106,6 +106,11 @@ def period_facts(p):
     return dict(worked=hm(p["worked_min"]), expected=hm(p["expected_min"]), worked_percent=month_percent(p),
                 late_days=p["late_days"], short_days=p["short_days"])
 
+def day_span(k):
+    """Time from arrival to leaving, so the model never calculates it."""
+    to_min = lambda t: int(t[:2]) * 60 + int(t[3:])
+    return hm(to_min(k["leaving"]) - to_min(k["arrival"]))
+
 def overview_facts(r, targets):
     """Facts for the executive summary, key metrics, progress and rank."""
     k, s, rows = r["key_metrics"], r["summary_facts"], r["metric_rows"]
@@ -114,7 +119,8 @@ def overview_facts(r, targets):
     missed = [m for m in judged if not m["met"]]
     return {
         "usual_period": "7-day average", "name": r["employee"], "date": str(r["date"]),
-        "arrival": k["arrival"], "leaving": k["leaving"], "active": hm(k["active"]["today"]),
+        "arrival": k["arrival"], "leaving": k["leaving"],
+        "arrival_to_leaving": day_span(k), "active": hm(k["active"]["today"]),
         "expected": hm(k["expected_min"]), "attendance": f'{k["attendance"]["today"]}%',
         "main_task": dict(task=task["task"], priority=task["priority"], time=hm(task["min"])),
         "main_apps": s["main_apps"], "window_titles": [t[:80] for t in r["your_day"]["window_titles"][:6]],
@@ -154,6 +160,7 @@ def day_facts(r):
                        "type": b["kind"] or "idle", "idle_part": hm(b["idle_min"])}
     return {
         "usual_period": "7-day average", "name": r["employee"], "arrival": k["arrival"], "leaving": k["leaving"],
+        "arrival_to_leaving": day_span(k),
         "longest_work_stretch": longest_stretch(r),
         "lunch": hm(i["lunch_min"]), "tea": hm(i["tea_min"]),
         "tasks": [dict(task=t["task"], project=t["project"], status=t["status"], time=hm(t["min"]))

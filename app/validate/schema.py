@@ -1,5 +1,6 @@
 import json, re
 from pydantic import BaseModel
+from app.validate.numbers import keep_good, wrong_numbers
 
 class Insights(BaseModel):
     themes: list[str]
@@ -94,27 +95,34 @@ def required_fields(model, facts: dict) -> set:
         if not facts["tasks"]: need -= {"tasks_note"}
     return need
 
-def problems(out: dict, facts: dict, model) -> dict:
-    """{field: reason} for each field that must not be shown."""
-    required = required_fields(model, facts)
+def checker(facts: dict):
+    """Returns a function that gives the reason a text fails, or None."""
     # Task titles are the user's own words, so they are not checked.
     names = [t["task"] for t in facts.get("tasks", []) + [facts.get("main_task") or {"task": None}] if t["task"]]
-    def clean(v):
-        text = " ".join(v) if isinstance(v, list) else v
+    def reason(text):
         for n in names: text = text.replace(n, "")
-        return text
+        if BANNED.search(text): return "it uses a banned word"
+        if wrong := wrong_numbers(text, facts):
+            return f"these numbers are not in the facts: {', '.join(wrong)}"
+        return false_claim(text, facts)
+    return reason
+
+def problems(out: dict, facts: dict, model) -> dict:
+    """{field: reason} for each field that has something wrong."""
+    required, reason = required_fields(model, facts), checker(facts)
     found = {}
     for k, v in out.items():
-        text = clean(v)
         if k in required and not v: found[k] = "it is empty"
-        elif BANNED.search(text): found[k] = "it uses a banned word"
-        elif not numbers_ok({k: text}, facts): found[k] = "it has a number that is not in the facts"
-        elif reason := false_claim(text, facts): found[k] = reason
+        elif why := reason(" ".join(v) if isinstance(v, list) else v): found[k] = why
     return found
 
 def bad_fields(out: dict, facts: dict, model) -> set:
     return set(problems(out, facts, model))
 
+def trimmed(value, facts: dict):
+    """The value without its failing sentences, or None if none passes."""
+    return keep_good(value, checker(facts))
+
 def numbers_ok(out: dict, facts: dict) -> bool:
-    nums = lambda x: set(re.findall(r"\d+(?:\.\d+)?", json.dumps(x, default=str)))
-    return nums(list(out.values())) <= nums(facts)
+    text = " ".join(" ".join(v) if isinstance(v, list) else str(v) for v in out.values())
+    return not wrong_numbers(text, facts)

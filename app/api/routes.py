@@ -11,7 +11,7 @@ from app.data import queries as q
 from app.metrics import breaks as br
 from app.facts.builder import (classify, day_facts, idle_pattern, metric_rows, overview_facts,
                                 rank_summary, section_facts)
-from app.llm import client as llm
+from app.llm import client as llm, usage
 from app.metrics.report import build
 from app.validate.schema import BreakTips, Day, Overview, Sections
 
@@ -59,12 +59,16 @@ def employees(): return db(q.employees)
 def dates(user: int): return db(lambda c: q.dates(c, user))
 
 @router.post("/reports")
-def reports(a: Ask): return figures(a)
+def reports(a: Ask):
+    with usage.track("figures", (a.employee_id, a.date)): return figures(a)
 
 @router.post("/reports/text/{group}")
 def text(group: str, a: Ask):
     """AI text for one part of the page. All sentences come from the model."""
     if group not in ("overview", "apps", "day", "break", "closing"): raise HTTPException(404, "Unknown text group.")
+    with usage.track(group, (a.employee_id, a.date)): return ai_text(group, a)
+
+def ai_text(group: str, a: Ask):
     r = figures(a)
     if r["status"] != "ok": return {"text": {}}
     if group == "apps":

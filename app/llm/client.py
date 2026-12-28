@@ -1,7 +1,8 @@
-import json, logging
+import json, logging, time
 import httpx
 from app import config as cfg
-from app.validate.schema import Insights, Overview, Day, Sections, BreakTips, bad_fields, problems
+from app.llm import usage
+from app.validate.schema import Insights, Overview, Day, Sections, BreakTips, problems, trimmed
 
 RULES = """You write the text of a daily work report in simple, neutral English.
 Use only the facts in the JSON. Copy numbers, percentages and times exactly. Never calculate, round
@@ -75,9 +76,14 @@ def ask(system, data, model, reject=None):
     last = None
     for attempt in range(cfg.RETRIES + 1):
         try:
-            r = httpx.post(f"{cfg.OLLAMA_URL}/api/chat", json=body, timeout=cfg.TIMEOUT)
-            r.raise_for_status()
-            out = model.model_validate_json(r.json()["message"]["content"]).model_dump()
+            start, reply = time.perf_counter(), {}
+            try:
+                r = httpx.post(f"{cfg.OLLAMA_URL}/api/chat", json=body, timeout=cfg.TIMEOUT)
+                r.raise_for_status()
+                reply = r.json()
+            finally:
+                usage.record(model.__name__, attempt + 1, time.perf_counter() - start, reply)
+            out = model.model_validate_json(reply["message"]["content"]).model_dump()
             # Retry while a field fails; keep the last answer so the good fields survive.
             why = reject(out) if reject else None
             if why and attempt < cfg.RETRIES:
@@ -98,9 +104,10 @@ def insights(titles, unknown):
     return ask(INSIGHTS, {"window_titles": [t[:120] for t in titles], "unknown_apps": unknown}, Insights)
 
 def write(model, facts):
-    """Every field of the model, with None where the AI gave no text that passed the checks."""
+    """Every field of the model. Failing sentences are removed; None if nothing is left."""
     out = ask(f"{RULES}\n\n{PROMPTS[model]}", facts, model, reject=lambda o: problems(o, facts, model))
     if not out: return dict.fromkeys(model.model_fields)
-    bad = bad_fields(out, facts, model)
-    if bad: logging.warning("AI fields left out: %s", ", ".join(sorted(bad)))
-    return {k: None if k in bad else v for k, v in out.items()}
+    for k, why in problems(out, facts, model).items():
+        logging.warning("AI field trimmed: %s | reason: %s | text: %r", k, why, out[k])
+        out[k] = trimmed(out[k], facts) if out[k] else None
+    return out

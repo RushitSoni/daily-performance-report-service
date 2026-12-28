@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS report_service.report_settings (
   id INT PRIMARY KEY, idle_alert_minutes INT NOT NULL);
 REPLACE INTO report_service.report_settings VALUES (1, 30);
 
--- Read-only user for the app. Change the password and replace your_db.
-CREATE USER IF NOT EXISTS 'report_app'@'localhost' IDENTIFIED BY 'choose_a_password';
-GRANT SELECT ON your_db.* TO 'report_app'@'localhost';
+-- Read-only user for the app. Change the password and replace webtracker.
+CREATE USER IF NOT EXISTS 'report_app'@'localhost' IDENTIFIED BY 'Sp@culus';
+GRANT SELECT ON webtracker.* TO 'report_app'@'localhost';
 GRANT SELECT ON report_service.* TO 'report_app'@'localhost';
