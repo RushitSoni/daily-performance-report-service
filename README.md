@@ -44,13 +44,16 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
     sql/           new tables and read-only user
 
 ## Rules and assumptions
+- Late Start, Idle Outside Breaks and Low Activity alerts follow fixed limits; the model writes their message. The model may add further alerts, with no limit on the count.
 - Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit (30 min) from `report_service.report_settings`.
 - Focus = time on the longest task / active time.
 - Idle = gaps between work rows of at least `settings.idle_time` minutes. Each active second is counted once.
 - General windows are lunch 12:00-16:00 and tea 16:00-19:00, cut to the shift. A shift has a break only if it covers at least 1 hour of that window (see `app/metrics/windows.py`).
 - Lunch = longest gap of 20+ minutes starting in the lunch window, counted up to the lunch allowance (45 min).
 - Tea = longest gap starting in the tea window, counted up to the tea allowance (15 min).
-- Idle after break = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
+- A part hour under 15 minutes is not marked peak or low and is not sent to the model.
+- Facts sent to the model share one shape: value, goal, result, history. Break wording is used only when a break was found.
+- Idle outside breaks = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
 - Expected hours = shift length minus the allowances of the breaks that shift has. `user_breaks_daily` is used only by the break tip.
 - Break tip: the 28 days before the report date; at least 5 days needed.
 - Week, month and rank count only days that have activity.

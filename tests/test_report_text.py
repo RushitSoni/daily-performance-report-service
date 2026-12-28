@@ -13,4 +13,7 @@ def test_dip_that_meets_the_target_is_neutral():
              limits=dict(grace=1, idle=30, peak=60, low=30), hours=[dict(hour=10, pct=100, available_min=60)])
     rows = {x["name"]: x for x in metric_rows(r, dict(productivity=60, focus=60, efficiency=60))}
     assert rows["Active Time"]["trend"] == "" and rows["Attendance"]["trend"] == ""
-    assert {x["compared_with_usual"] for x in measures(list(rows.values()))} <= {"higher", "lower", "no change"}
+    r.update(metric_rows=list(rows.values()), trend=dict(days_in_average=7), idle=dict(blocks=[]))
+    sent = {x["name"]: x for x in measures(r)}
+    assert "Idle Outside Breaks" not in sent  # no break, so only Idle Time is sent
+    assert sent["Leaving"]["history"]["today_is"] == "4m earlier"

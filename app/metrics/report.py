@@ -101,6 +101,9 @@ def day_figures(rows, start_at, end_at, idle_min):
         breaks=breaks, windows=windows, after_break=mins(idle - sum(s for _, s in breaks.values())),
         shift_start=int(start_at.total_seconds() // 60), shift_end=int(end_at.total_seconds() // 60))
 
+# A partial hour shorter than this is too small to judge or compare.
+COMPARE_MIN = 15
+
 def hours(f):
     out, h = [], f["first"].replace(minute=0, second=0, microsecond=0)
     while h < f["last"]:
@@ -109,12 +112,10 @@ def hours(f):
         used = sum(max(0, (min(e, b) - max(s, a)).total_seconds()) for s, e, _ in f["pieces"])
         pct = round(100 * used / avail) if avail else 0
         out.append(dict(hour=h.hour, active_min=mins(used), available_min=mins(avail), pct=pct,
-                        level="peak" if pct >= PEAK else "low" if pct < LOW else "normal"))
+                        level="part_hour" if avail < COMPARE_MIN * 60 else
+                        "peak" if pct >= PEAK else "low" if pct < LOW else "normal"))
         h += timedelta(hours=1)
     return out
-
-# A partial hour shorter than this is too small to compare with earlier days.
-COMPARE_MIN = 15
 
 def day_pct(f):
     """Active share of the time from first to last activity."""
@@ -265,7 +266,7 @@ def build(c, user, day, categories=None):
         alert("late_start", f["late"] >= 60, value_min=f["late"], limit_min=GRACE_MIN,
               usual_min=usual_int(avg(past, "late")), this_week=period(week)["late_days"])
     if after_break > IDLE_LIMIT_MIN:
-        alert("idle_after_break", after_break >= 2 * IDLE_LIMIT_MIN, value_min=after_break, limit_min=IDLE_LIMIT_MIN,
+        alert("idle_outside_breaks", after_break >= 2 * IDLE_LIMIT_MIN, value_min=after_break, limit_min=IDLE_LIMIT_MIN,
               usual_min=usual_int(avg(past, "after_break")),
               this_week=sum(x["after_break"] > IDLE_LIMIT_MIN for x in this_week))
     low_hours = [h["hour"] for h in hrs if h["level"] == "low"]

@@ -97,8 +97,9 @@ function fillAi(text){document.querySelectorAll('[data-ai]').forEach(e=>{const k
 // Boxes and sections left with nothing to show are hidden too.
 function tidy(){document.querySelectorAll('.insight,.note-card').forEach(b=>b.hidden=![...b.querySelectorAll('[data-ai]')].some(e=>!e.hidden));
  document.querySelectorAll('#out section').forEach(s=>s.hidden=![...s.children].some(c=>c.tagName!='H2'&&!c.hidden&&c.textContent.trim()))}
+const past=r=>{const n=r.trend.days_in_average;return n==1?'Previous Day':n?n+'-Day Avg':'Past Avg'};
 function metricsSection(r){
- return sec('Key Metrics',table(['Metric','Today','Target','7-Day Avg','Change Vs Avg','Against Target'],r.metric_rows.map(m=>[m.name,
+ return sec('Key Metrics',table(['Metric','Today','Target',past(r),'Change','Against Target'],r.metric_rows.map(m=>[m.name,
   `<span class="${m.met==null?'':m.met?'good':'bad'}">${esc(m.today)}</span>`,esc(m.target),esc(m.avg),
   `<span class="${m.trend}">${esc(m.change)}</span>`,`<span class="${m.met==null?'':m.met?'good':'bad'}">${m.met==null?'—':(m.met?'✓ ':'✗ ')+esc(m.gap)}</span>`]))
   +`<p class="note">Green is better or on target. Red is worse or off target.</p>${aiBox('metrics_headline','metrics_note')}`)}
@@ -139,7 +140,7 @@ function activitiesSection(r){
  const t=r.top_activities;
   const share=n=>`<div class="share"><u><i style="width:${n}%"></i></u>${n||'<1'}%</div>`;
  const rows=t.apps.map(a=>[esc(a.app),`<span class="pill ${pill(a.category)}" data-app="${esc(a.app)}">${esc(title(a.category))}</span>`,hm(a.min),share(a.share),hm(a.avg_min)]);
- return sec('Top Activities',table(['App','Category','Time','Share','7-Day Avg'],rows)
+ return sec('Top Activities',table(['App','Category','Time','Share',past(r)],rows)
   +`<p id="totals">${totals(t.categories)}</p>`+aiBox('activities_headline','activities_note'))}
 const pill=c=>({Work:'cwork','Non-work':'cnon'})[c]||'';
 const totals=c=>[['Work','Work','cwork'],['Non-Work','Non-work','cnon'],['Unclassified','Unclassified','']]
@@ -157,7 +158,7 @@ function idleSection(r){
   const x=d.blocks.filter(b=>(b.min>lo||!lo)&&b.min<=hi),m=x.reduce((s,b)=>s+b.min,0);
   return barRow(`${n} (${x.length})`,hm(m),d.total_min?Math.min(100,100*m/d.total_min):0,'b'+i)}).join('');
  return sec('Idle Time Analysis',`<p data-ai="idle_summary"></p>
-  <div class="cards five">${card('Total Idle',hm(d.total_min),'All Blocks')}${card('After Break',hm(d.after_break_min),hm(taken)+' Of Breaks Removed')}${card('Intervals',d.intervals,'Same List')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'No Blocks')}${card('Pattern',d.pattern,'Outside Breaks')}</div>`
+  <div class="cards five">${card('Total Idle',hm(d.total_min),'All Blocks')}${card('Outside Breaks',hm(d.after_break_min),taken?hm(taken)+' Of Breaks Removed':'No Break Found')}${card('Intervals',d.intervals,'Same List')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'No Blocks')}${card('Pattern',d.pattern,'Outside Breaks')}</div>`
   +(d.blocks.length?`<p><b>All Blocks By Length</b></p>${buckets}<p><b>Longest Blocks</b></p>`+table(['Start (IST)','End (IST)','Duration','Type','Visual'],d.top_3.map(b=>[b.start,b.end,hm(b.min),type(b),`<i class="blk ${b.min>15&&!b.kind?'long':''}"></i>`])):'')
   +aiBox('idle_headline','idle_note'))}
 function hoursSection(r){
@@ -168,7 +169,7 @@ function hoursSection(r){
  const rows=r.hours.map(h=>{const [cls,name]=kind(h);return [esc(h.label),
   `<div class="track"><i class="${cls}" style="width:${h.pct}%"></i></div>`,`${h.pct}% (${h.active_min}m)`,change(h.change),`<span class="pill ${pill[cls]}">${esc(name)}</span>`]});
  return `<section><div class="head"><h2>Peak &amp; Low Hours</h2><span class="pill cwork">${s.peak_count} Peak</span><span class="pill ${s.low.length?'cnon':''}">${s.low.length} Low</span></div>
-  <div class="hours">${table(['Hour','Activity','Active','Vs 7-Day','Status'],rows)}</div><p class="foot">Low = under ${r.limits.low}%. Partial hours use only the minutes available.</p>${aiBox('hours_headline','hours_note')}</section>`}
+  <div class="hours">${table(['Hour','Activity','Active','Vs Earlier','Status'],rows)}</div><p class="foot">Low = under ${r.limits.low}%. Partial hours use only the minutes available.</p>${aiBox('hours_headline','hours_note')}</section>`}
 function tasksSection(r){
  const n=d=>d==1?'1 Day':d+' Days';
  const state=d=>d==null?'Set A Date':d<0?`<span class="bad">Overdue ${n(-d)}</span>`:`<span class="soon">${d?'Due In '+n(d):'Due Today'}</span>`;
@@ -184,10 +185,15 @@ function breakSection(r){
  return sec('Break Tip',`<div class="brk-grid">${b.slots.map(slot).join('')}</div><p class="foot">Optional suggestion, based on ${b.days} recorded days in your last 4 weeks.</p>`)}
 function alertTitle(a){
  if(a.type=='low_hours')return `Low Activity: ${a.hours.length} ${a.hours.length==1?'Hour':'Hours'}`;
- return `${a.type=='late_start'?'Late Start':'Idle After Break'}: ${hm(a.value_min)}`}
+ return `${a.type=='late_start'?'Late Start':'Idle Outside Breaks'}: ${hm(a.value_min)}`}
+const alertCard=(level,title,body)=>`<div class="alert ${level=='High'?'high':''}"><small>${esc(level)}</small><b>${esc(title)}</b>${body}</div>`;
+// Fixed alerts show at once and get their message later. The model's extra ones are added below them.
+function fillAlerts(r,list){const extra=list||[],n=r.alerts.length+extra.length;
+ $('extra-alerts').innerHTML=extra.map(a=>alertCard(a.level,a.title,`<p>${esc(a.message)}</p>`)).join('')||(n?'':'<p>No Alerts Today.</p>');
+ $('alert-count').textContent=n+' Total'}
 function alertsSection(r){
- const cards=r.alerts.map(a=>`<div class="alert ${a.level=='High'?'high':''}"><small>${a.level}</small><b>${alertTitle(a)}</b><p data-ai="${a.type}"></p></div>`).join('');
- return `<section><div class="head"><h2>Alerts</h2><span class="pill">${r.alerts.length} Total</span></div>${cards||'<p>No Alerts Today.</p>'}</section>`}
+ const fixed=r.alerts.map(a=>alertCard(a.level,alertTitle(a),`<p data-ai="${a.type}"></p>`)).join('');
+ return `<section><div class="head"><h2>Alerts</h2><span class="pill" id="alert-count">${r.alerts.length} Total</span></div>${fixed}<div id="extra-alerts"></div></section>`}
 function closingSection(r){
  const card=(cls,name,key)=>`<div class="note-card ${cls}"><h3>${name}</h3><ul data-ai="${key}"></ul></div>`;
  return sec('Closing Notes',`<div class="closing">${card('good-card','Strengths Today','strengths')}${card('improve-card','Needs Improvement','improve')}${card('action-card','Recommended Actions','action')}</div>
@@ -218,10 +224,11 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
  try{const r=await api('/reports',body);if(r.status!='ok'){$('msg').textContent=r.status;return}
   // Figures show at once. The AI text follows, one part at a time.
   render(r);waitAi();$('load').hidden=true;$('out').hidden=false;
-  for(const group of ['apps','overview','day','break','closing']){
+  for(const group of ['apps','overview','day','break','alerts','closing']){
    $('msg').textContent='Writing the AI text…';
    let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
    if(t.text)fillAi(t.text);
+   if(group=='alerts')fillAlerts(r,t.alerts);
    if(t.categories){body.categories=t.categories;document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
     $('totals').innerHTML=totals(t.category_totals);
     if(t.themes.length)$('themes').textContent='Work Themes: '+t.themes.join(', ')}}

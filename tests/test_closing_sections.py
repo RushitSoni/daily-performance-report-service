@@ -10,8 +10,8 @@ def test_compared_uses_time_for_a_tiny_base():
     assert compared(487, 497) == "2% lower"
 
 def test_false_claims_are_rejected():
-    facts = dict(lateness=dict(recorded_days_late_in_a_row=15), breaks_explain_low_hours=False,
-                 today_position="last", tasks_overdue_undated_or_due_within_7_days=0)
+    facts = dict(lateness=dict(recorded_days_late_in_a_row=15), hourly_activity=dict(breaks_explain_low_hours=False),
+                 today_position="last", open_tasks=dict(count=0))
     for text in ("This is 1h 31m late and matches the usual figure of 2h 42m.",
                  "Active time was 2h 11m, which is higher than 6h 12m.",
                  "This is the 7th day in a row.",
@@ -21,7 +21,7 @@ def test_false_claims_are_rejected():
         assert false_claim(text, facts), text
 
 def test_true_claims_pass():
-    facts = dict(lateness=dict(recorded_days_late_in_a_row=15), breaks_explain_low_hours=False)
+    facts = dict(lateness=dict(recorded_days_late_in_a_row=15), hourly_activity=dict(breaks_explain_low_hours=False))
     for text in ("Lateness was 1h 31m, lower than the usual 2h 42m.",
                  "Active time was 6h 12m, which is 4h 1m higher than the average of 2h 11m.",
                  "AI tool time was 0m, the same as the usual 0m.",

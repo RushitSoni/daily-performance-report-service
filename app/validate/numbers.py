@@ -34,7 +34,7 @@ def extract(text):
     return found
 
 # Numeric facts have no unit in their value, so the key says what else they can be.
-PERCENT_KEYS = {"score", "average", "highest", "target_score", "low_score_limit"}
+PERCENT_KEYS = {"score", "group_average_score", "top_score_in_group", "target_score", "low_score_limit"}
 
 def allowed(facts, key=""):
     """Set of (type, value) that the AI is allowed to write."""

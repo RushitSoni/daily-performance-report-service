@@ -9,11 +9,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import config
 from app.data import queries as q
 from app.metrics import breaks as br
-from app.facts.builder import (classify, day_facts, idle_pattern, metric_rows, overview_facts,
+from app.facts.builder import (alerts_input, hours_input, classify, day_facts, idle_pattern, metric_rows, overview_facts,
                                 rank_summary, section_facts)
 from app.llm import client as llm, usage
 from app.metrics.report import build
-from app.validate.schema import BreakTips, Day, Overview, Sections
+from app.validate.schema import BreakTips, Day, Hours, Overview, Sections
 
 router = APIRouter()
 _engine = None
@@ -65,7 +65,7 @@ def reports(a: Ask):
 @router.post("/reports/text/{group}")
 def text(group: str, a: Ask):
     """AI text for one part of the page. All sentences come from the model."""
-    if group not in ("overview", "apps", "day", "break", "closing"): raise HTTPException(404, "Unknown text group.")
+    if group not in ("overview", "apps", "day", "break", "alerts", "closing"): raise HTTPException(404, "Unknown text group.")
     with usage.track(group, (a.employee_id, a.date)): return ai_text(group, a)
 
 def ai_text(group: str, a: Ask):
@@ -88,6 +88,7 @@ def ai_text(group: str, a: Ask):
             if tip and why and s["time"] in tip:
                 out.update({f"{s['kind']}_tip": tip, f"{s['kind']}_why": why})
         return {"text": out}
+    if group == "alerts": return {"alerts": llm.alerts(alerts_input(r))}
     if group == "overview": return {"text": llm.write(Overview, overview_facts(r, config.TARGETS))}
     if group == "day": return {"text": llm.write(Day, day_facts(r))}
-    return {"text": llm.write(Sections, section_facts(r))}
+    return {"text": {**llm.write(Hours, hours_input(r)), **llm.write(Sections, section_facts(r))}}
