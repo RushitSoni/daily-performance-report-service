@@ -165,7 +165,7 @@ def attendance_times(r):
     return dict(planned_start=clock(v["shift_start"]), planned_end=clock(v["shift_end"]),
                 arrived=k["arrival"], left=k["leaving"], arrived_late_by=hm(late) if late else None,
                 left_before_planned_end_by=hm(early) if early > 0 else None,
-                earlier_history=None if r["trend"]["days_in_average"] else "none, this is the only recorded day")
+                earlier_history=None if r["trend"]["days_in_average"] else "no recorded day in the last 28 days")
 
 def rank_facts(r, targets):
     if not r["rank"]: return None
@@ -259,11 +259,13 @@ def alert_facts(r):
                         limit=f'under {a["limit_pct"]}% active')
             if days and a["usual_count"] is not None:
                 data["earlier_low_hours_per_day"] = a["usual_count"]
+        elif "value" in a:
+            data = dict(value=a["value"], limit=a["limit"])
         else:
             data = dict(value=hm(a["value_min"]), limit=hm(a["limit_min"]),
                         history=history(hm(a["usual_min"]), days, compared(a["value_min"], a["usual_min"])))
             if a["type"] == "late_start": data["allowed_grace_period"] = data.pop("limit")
-        out[a["type"]] = dict(data, level=a["level"], days_this_week=a["this_week"])
+        out[a["type"]] = dict(data, level=a["level"], days_this_week=a.get("this_week"))
     return out
 
 def task_facts(r):
@@ -302,14 +304,25 @@ def trend_facts(r):
         out[f"average_of_previous_{days}_days"] = hm(usual)
         out["compared_with_average"] = compared(t["active_min"], usual)
     out.pop("today_is", None)
+    if not days:
+        out["period_checked"] = "last 28 days"
     return out
+
+# A strength needs to be well above the target, not only to meet it.
+STANDOUT = dict(productivity=80, efficiency=80, attendance=110)
+
+def standouts(r):
+    k = r["key_metrics"]
+    values = dict(productivity=k["productivity"]["today"], efficiency=r["day_values"]["efficiency"],
+                  attendance=k["attendance"]["today"])
+    return [f"{n.title()} {v}%" for n, v in values.items() if v is not None and v >= STANDOUT[n]]
 
 def section_facts(r):
     """One group of facts for each topic, so a section has nothing else to drift into."""
     k = r["key_metrics"]
     return {
         "day_result": dict(attendance_times(r), active=hm(k["active"]["today"]), expected_active=hm(k["expected_min"]),
-                           breaks_taken=breaks_taken(r), suggested_reminder_minutes_before_shift=15,
+                           breaks_taken=breaks_taken(r), standout_results=standouts(r), suggested_reminder_minutes_before_shift=15,
                            measures=[m for m in measures(r) if m["name"] not in ("Peak Hour", "Low Hour")]),
         "open_tasks": task_facts(r),
         "alerts": alert_facts(r),

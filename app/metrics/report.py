@@ -2,6 +2,7 @@
 import json, logging, re
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from app import config
 from app.data import queries as q
 from app.metrics import breaks as br
 from app.metrics import windows as win
@@ -10,6 +11,14 @@ from app.metrics import windows as win
 BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN = 60, 1, 30, 60, 30
 LUNCH_MIN, TEA_MIN = 45, 15
 AI = re.compile(r"chat ?gpt|claude|gemini|copilot|perplexity", re.I)
+
+# Fixed alert limits. Change them here.
+SHORT_PCT = 90        # active time under this share of expected time (High under 50)
+EARLY_MIN = 30        # left this many minutes before shift end (High from 120)
+
+def hm(m):
+    h, m = divmod(int(m), 60)
+    return f"{h}h {m}m" if h else f"{m}m"
 
 def is_idle(r): return (r["details"] or "").startswith("Idle (app)")
 def app_name(d):
@@ -259,9 +268,9 @@ def build(c, user, day, categories=None):
     low_count = lambda x: sum(h["level"] == "low" for h in hours(x))
     usual_int = lambda v: None if v is None else round(v)
     alerts = []
-    def alert(kind, high, **data):
-        days = data["this_week"]
-        alerts.append(dict(type=kind, level="High" if high or days >= 3 else "Medium", **data))
+    def alert(kind, high, level="Medium", **data):
+        days = data.get("this_week", 0)
+        alerts.append(dict(type=kind, level="High" if high or days >= 3 else level, **data))
     if f["late"]:
         alert("late_start", f["late"] >= 60, value_min=f["late"], limit_min=GRACE_MIN,
               usual_min=usual_int(avg(past, "late")), this_week=period(week)["late_days"])
@@ -274,6 +283,26 @@ def build(c, user, day, categories=None):
         alert("low_hours", len(low_hours) >= 3, hours=low_hours, limit_pct=LOW,
               usual_count=round(sum(map(low_count, past)) / len(past), 1) if past else None,
               this_week=sum(low_count(x) > 0 for x in this_week))
+
+    short = lambda x: x["expected"] > 0 and 100 * x["active"] < SHORT_PCT * x["expected"]
+    if short(f):
+        alert("short_hours", 2 * f["active"] < f["expected"], value=hm(mins(f["active"])),
+              limit=hm(mins(f["expected"])), this_week=sum(map(short, this_week)))
+    early = lambda x: x["shift_end"] - x["leave_min"]
+    if early(f) >= EARLY_MIN:
+        alert("early_leave", early(f) >= 120, value=hm(early(f)), limit=hm(EARLY_MIN),
+              this_week=sum(early(x) >= EARLY_MIN for x in this_week))
+    for key in ("productivity", "efficiency"):
+        target = config.TARGETS[key]
+        under = lambda x: x[key] is not None and x[key] < target
+        if under(f):
+            alert(f"low_{key}", f[key] < LOW, value=f"{f[key]}%", limit=f"{target:g}%",
+                  this_week=sum(map(under, this_week)))
+    overdue = sum((t["days_left"] or 0) < 0 for t in upcoming)
+    undated = sum(t["days_left"] is None for t in upcoming)
+    if overdue: alert("overdue_tasks", True, value=str(overdue), limit="0")
+    if undated: alert("undated_tasks", False, level="Low", value=str(undated), limit="0")
+    alerts.sort(key=lambda a: ("High", "Medium", "Low").index(a["level"]))
 
     prev = past[-1] if past else None
     recent = [hist[d] for d in sorted(hist) if d <= day][-7:]

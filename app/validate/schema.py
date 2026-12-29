@@ -44,10 +44,19 @@ class Hours(BaseModel):
     hours_headline: str
     hours_note: str
 
+ALERT_TYPES = ("late_start", "idle_outside_breaks", "low_hours", "short_hours", "early_leave",
+               "low_productivity", "low_efficiency", "overdue_tasks", "undated_tasks")
+
 class Sections(BaseModel):
     late_start: str
     idle_outside_breaks: str
     low_hours: str
+    short_hours: str
+    early_leave: str
+    low_productivity: str
+    low_efficiency: str
+    overdue_tasks: str
+    undated_tasks: str
     tasks_headline: str
     tasks_note: str
     strengths: list[str]
@@ -114,7 +123,8 @@ def required_fields(model, facts: dict) -> set:
     if model is BreakTips:
         need = {f"{k}_{x}" for k in ("lunch", "tea") if facts[k] for x in ("tip", "why")}
     if model is Sections:
-        need -= {"late_start", "idle_outside_breaks", "low_hours"} - set(facts["alerts"])
+        need -= set(ALERT_TYPES) - set(facts["alerts"])
+        if facts.get("day_result", {}).get("standout_results") == []: need -= {"strengths"}
         if not facts["open_tasks"]["count"]: need -= {"tasks_note"}
     return need
 
@@ -123,8 +133,14 @@ MISSED_DAY = re.compile(r"\b(shift|work ?day|day) was (\w+ )?missed\b|\bmissed (
 NOT_A_STRENGTH = re.compile(r"\b(falling short|fell short|short of|below|missed|missing|too low|is low|currently low)\b", re.I)
 NOT_IN_SCORE = re.compile(r"\blate(ness)?\b|\barriv\w*|\battendance\b|\bactive time\b", re.I)
 
+# History only reaches back about a month, so these claims must say so.
+NO_HISTORY = re.compile(r"\b(only|first|single) recorded day\b|\bfirst day of\b|\bno (earlier|previous|past|prior) "
+                        r"(day|data|history|record)|\bno historical\b", re.I)
+
 def field_claim(field, text: str, facts: dict):
     """Wrong meanings that depend on where the text is shown."""
+    if any(NO_HISTORY.search(s) and "28 days" not in s for s in re.split(r"(?<=[.!?])\s+", text)):
+        return "say this is only within the last 28 days"
     if MISSED_DAY.search(text): return "the person worked that day, arriving late is not missing the shift"
     if field in ("rank_headline", "rank_note") and NOT_IN_SCORE.search(text):
         return "the rank score does not depend on arrival, lateness, attendance or active time"

@@ -3,7 +3,7 @@ import httpx
 from pydantic import create_model
 from app import config as cfg
 from app.llm import usage
-from app.validate.schema import Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields
+from app.validate.schema import ALERT_TYPES, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields
 
 RULES = """You write a daily work report that an employee and their manager will read.
 Before writing, reason about what the facts mean: what matters most, what is connected and what is minor.
@@ -19,6 +19,8 @@ How to read the facts (the same shape for every person and day):
 - planned_start and planned_end are the schedule. arrived and left are what the person did.
 
 Situations that are easy to get wrong:
+- History covers only the last 28 days. If you say there is no earlier day, or that today is the first
+  one, add "in the last 28 days" in the same sentence.
 - No earlier day: today cannot have dropped, risen, improved or be the first in a week or month.
 - arrived_late_by: the person arrived late. The shift did not start late, and the day was not missed.
 - Active time below expected_active: never say the whole shift or day was spent working. No idle time
@@ -48,7 +50,9 @@ A headline is 1 sentence with the main finding. A note is 1 or 2 sentences that 
 Return only JSON that matches the schema."""
 
 INSIGHTS = """From the window titles, give up to 4 short work themes.
-System tools, file managers and password managers are normal parts of work unless the titles show personal use.
+Password managers, file managers, terminals, emulators, system tools and time trackers are Work. Choose
+Non-work only when the app is for entertainment, social media, games or shopping, or a title clearly shows
+personal use. When unsure, choose Work.
 Give every app in unknown_apps exactly one category: Work or Non-work. Use the app name as the key,
 copied exactly. Judge by the app name and the window titles. Return only JSON that matches the schema."""
 
@@ -80,15 +84,18 @@ TASKS = """tasks_headline and tasks_note: the listed tasks only: what is overdue
 pick first. When count is 0, say that no task is overdue, undated or due within 7 days, and leave tasks_note
 empty. Never say there are no open tasks. If nothing separates the tasks, say what information is missing."""
 
-ALERT_TEXT = """late_start, idle_outside_breaks, low_hours: for each type in alerts, what happened against the limit,
-the earlier figure and how often this week. Empty string for a type that is not in alerts."""
+ALERT_TEXT = """One field for each alert type: late_start, idle_outside_breaks, low_hours, short_hours, early_leave,
+low_productivity, low_efficiency, overdue_tasks, undated_tasks. For each type in alerts write 1 or 2 sentences:
+what happened, the figure against its limit, and what to follow up. Add the earlier figure and how often this
+week only when the facts give them. Every type in alerts needs text. Empty string for a type not in alerts."""
 
 CLOSING = """strengths, improve, action: up to 3 short points each, the most meaningful first.
-strengths: only goals that were met or real achievements. Never list a missed goal or a low figure here.
+strengths: only the results listed in standout_results. Meeting a target is not a strength. If there is no
+standout_results, return an empty list.
 improve: the problems. action: next steps without repeating the problem. Each action is a different step."""
 
 TREND = """trend: how active time compares with the earlier days. If earlier_days_recorded is 0, say there is no
-earlier day to compare with yet."""
+earlier day in the last 28 days to compare with."""
 
 ALERTS = """Find anything else on this day that needs an alert. An alert is something a manager should act on
 or follow up.
@@ -123,7 +130,7 @@ PARTS = {
     Hours: [(("hours_headline", "hours_note"), None, HOURS)],
     Sections: [
         (("tasks_headline", "tasks_note"), ("open_tasks",), TASKS),
-        (("late_start", "idle_outside_breaks", "low_hours"), ("alerts",), ALERT_TEXT),
+        (ALERT_TYPES, ("alerts",), ALERT_TEXT),
         (("strengths", "improve", "action"), ("day_result", "open_tasks", "alerts"), CLOSING),
         (("trend",), ("trend",), TREND)],
     BreakTips: [(tuple(BreakTips.model_fields), None, BREAKS)],
@@ -169,7 +176,10 @@ def ask(system, data, model, reject=None):
     return last
 
 # Words in a title that mean the extra alert repeats one that code has raised.
-RAISED = dict(late_start=r"\blate\b|\barriv", idle_outside_breaks=r"\bidle\b", low_hours=r"\blow (activity|hour)|\bquiet hour")
+RAISED = dict(late_start=r"\blate\b|\barriv", idle_outside_breaks=r"\bidle\b", low_hours=r"\blow (activity|hour)|\bquiet hour",
+              short_hours=r"\bactive (time|hours)\b|\battendance\b|\bshort (work(ing)? )?(day|hours)\b",
+              early_leave=r"\bearly\b|\bleft\b", low_productivity=r"\bproductivity\b",
+              low_efficiency=r"\befficiency\b", overdue_tasks=r"\boverdue\b", undated_tasks=r"\bdue date|\bundated\b")
 
 SHORTFALL = r"\bactive (time|hours)\b|\battendance\b|\b(work(ing|ed)?) (time|hours)\b|\bshort (work(ing)? )?day\b"
 

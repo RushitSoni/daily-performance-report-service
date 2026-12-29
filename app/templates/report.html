@@ -183,16 +183,25 @@ function breakSection(r){
   <p class="brk-tip" data-ai="${s.kind}_tip"></p><p class="note" data-ai="${s.kind}_why"></p>
   <p class="brk-label">Average activity by hour</p>${s.hours.map(x=>barRow(h(x.hour),x.pct+'%',x.pct,x.chosen?'pick':'dim')).join('')}</div>`;
  return sec('Break Tip',`<div class="brk-grid">${b.slots.map(slot).join('')}</div><p class="foot">Optional suggestion, based on ${b.days} recorded days in your last 4 weeks.</p>`)}
+const ALERTS={late_start:['Late Start','after shift start','grace'],idle_outside_breaks:['Idle Outside Breaks','idle','limit'],
+ low_hours:['Low Activity'],short_hours:['Short Hours','active','expected'],early_leave:['Left Early','before shift end','limit'],
+ low_productivity:['Low Productivity','score','target'],low_efficiency:['Low Efficiency','score','target'],
+ overdue_tasks:['Overdue Tasks','overdue','expected'],undated_tasks:['Tasks Without Due Date','undated','expected']};
 function alertTitle(a){
- if(a.type=='low_hours')return `Low Activity: ${a.hours.length} ${a.hours.length==1?'Hour':'Hours'}`;
- return `${a.type=='late_start'?'Late Start':'Idle Outside Breaks'}: ${hm(a.value_min)}`}
+ const n=ALERTS[a.type][0];
+ if(a.type=='low_hours')return `${n}: ${a.hours.length} ${a.hours.length==1?'Hour':'Hours'}`;
+ return `${n}: ${a.value??hm(a.value_min)}`}
+function alertFigures(a){
+ if(a.type=='low_hours')return `Hours under ${a.limit_pct}% active: ${a.hours.map(h=>(h%12||12)+(h<12?' AM':' PM')).join(', ')}`;
+ const [,what,kind]=ALERTS[a.type];
+ return `${a.value??hm(a.value_min)} ${what} · ${kind}: ${a.limit??hm(a.limit_min)}`}
 const alertCard=(level,title,body)=>`<div class="alert ${level=='High'?'high':''}"><small>${esc(level)}</small><b>${esc(title)}</b>${body}</div>`;
 // Fixed alerts show at once and get their message later. The model's extra ones are added below them.
 function fillAlerts(r,list){const extra=list||[],n=r.alerts.length+extra.length;
  $('extra-alerts').innerHTML=extra.map(a=>alertCard(a.level,a.title,`<p>${esc(a.message)}</p>`)).join('')||(n?'':'<p>No Alerts Today.</p>');
  $('alert-count').textContent=n+' Total'}
 function alertsSection(r){
- const fixed=r.alerts.map(a=>alertCard(a.level,alertTitle(a),`<p data-ai="${a.type}"></p>`)).join('');
+ const fixed=r.alerts.map(a=>alertCard(a.level,alertTitle(a),`<p class="note">${esc(alertFigures(a))}</p><p data-ai="${a.type}"></p>`)).join('');
  return `<section><div class="head"><h2>Alerts</h2><span class="pill" id="alert-count">${r.alerts.length} Total</span></div>${fixed}<div id="extra-alerts"></div></section>`}
 function closingSection(r){
  const card=(cls,name,key)=>`<div class="note-card ${cls}"><h3>${name}</h3><ul data-ai="${key}"></ul></div>`;

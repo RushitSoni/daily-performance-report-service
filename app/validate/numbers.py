@@ -1,8 +1,3 @@
-"""Checks the numbers in AI text against the numbers that code calculated.
-
-A number must match in value AND type: a duration, a clock time, a percentage,
-points, or a plain count. Numbers written as words ("four") are not checked.
-"""
 import re
 
 TOKEN = re.compile(r"""
