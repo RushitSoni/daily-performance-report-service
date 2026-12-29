@@ -160,7 +160,7 @@ function idleSection(r){
   const x=d.blocks.filter(b=>(b.min>lo||!lo)&&b.min<=hi),m=x.reduce((s,b)=>s+b.min,0);
   return barRow(`${n} (${x.length})`,hm(m),d.total_min?Math.min(100,100*m/d.total_min):0,'b'+i)}).join('');
  return sec('Idle Time Analysis',`<p data-ai="idle_summary"></p>
-  <div class="cards five">${card('Total Idle',hm(d.total_min),'All Blocks')}${card('Outside Breaks',hm(d.after_break_min),taken?hm(taken)+' Of Breaks Removed':'No Break Found')}${card('Intervals',d.intervals,'Same List')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'No Blocks')}${card('Pattern',d.pattern,'Outside Breaks')}</div>`
+  <div class="cards five">${card('Total Idle',hm(d.total_min),'Breaks Included')}${card('Outside Breaks',hm(d.after_break_min),taken?hm(taken)+' Of Breaks Removed':'No Break Found')}${card('Intervals',d.intervals,'Gaps Found')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'No Gaps')}${card('Pattern',d.pattern,'Outside Breaks')}</div>`
   +(d.blocks.length?`<p><b>All Blocks By Length</b></p>${buckets}<p><b>Longest Blocks</b></p>`+table(['Start (IST)','End (IST)','Duration','Type','Visual'],d.top_3.map(b=>[b.start,b.end,hm(b.min),type(b),`<i class="blk ${b.min>15&&!b.kind?'long':''}"></i>`])):'')
   +aiBox('idle_headline','idle_note'))}
 function hoursSection(r){
@@ -197,10 +197,13 @@ function alertFigures(a){
  if(a.type=='low_hours')return `Hours under ${a.limit_pct}% active: ${a.hours.map(h=>(h%12||12)+(h<12?' AM':' PM')).join(', ')}`;
  const [,what,kind]=ALERTS[a.type];
  return `${a.value??hm(a.value_min)} ${what} · ${kind}: ${a.limit??hm(a.limit_min)}`}
-const alertCard=(level,title,body)=>`<div class="alert ${level=='High'?'high':''}"><small>${esc(level)}</small><b>${esc(title)}</b>${body}</div>`;
+const alertCard=(level,title,body)=>`<div class="alert ${level=='High'?'high':''}" data-level="${esc(level)}"><small>${esc(level)}</small><b>${esc(title)}</b>${body}</div>`;
 // Fixed alerts show at once and get their message later. The model's extra ones are added below them.
 function fillAlerts(r,list){const extra=list||[],n=r.alerts.length+extra.length;
  $('extra-alerts').innerHTML=extra.map(a=>alertCard(a.level,a.title,`<p>${esc(a.message)}</p>`)).join('')||(n?'':'<p>No Alerts Today.</p>');
+ // One list, High first, whether code or the model raised the alert.
+ const box=$('extra-alerts'),order=['High','Medium','Low'];
+ box.append(...[...box.parentElement.querySelectorAll('.alert')].sort((a,b)=>order.indexOf(a.dataset.level)-order.indexOf(b.dataset.level)));
  $('alert-count').textContent=n+' Total'}
 function alertsSection(r){
  const fixed=r.alerts.map(a=>alertCard(a.level,alertTitle(a),`<p class="note">${esc(alertFigures(a))}</p><p data-ai="${a.type}"></p>`)).join('');

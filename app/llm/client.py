@@ -4,7 +4,7 @@ from pydantic import create_model
 from app import config as cfg
 from app.llm import usage
 from app.validate.numbers import keep_good
-from app.validate.schema import Alert, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields, CLOSING_LISTS
+from app.validate.schema import measures_of, met_named, Alert, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields, CLOSING_LISTS
 
 RULES = """You write a daily work report that an employee and their manager will read.
 Before writing, reason about what the facts mean: what matters most, what is connected and what is minor.
@@ -15,9 +15,13 @@ How to read the facts (the same shape for every person and day):
 - history is the earlier figure, named by the days it covers. today_is already compares today with it.
   Without history there is no comparison to make.
 - A name describes exactly its own value. Do not turn it into something wider or narrower.
+- A goal met is good, even when the figure is below the earlier average. Never present it as a problem.
+  A goal missed is still a problem, even when the figure is better than before.
+- A break lasts from break_from to break_to. idle_beyond_allowance is idle time after it, never "during" it.
 - breaks_taken lists the only breaks of the day. When it is "none", no sentence says that something
   happened before, during or after a break.
-- planned_start and planned_end are the schedule. arrived and left are what the person did.
+- planned_start and planned_end are the shift. arrived and left are the first and last recorded activity.
+  Never say the shift began or ended at arrived or left; say the person worked from arrived to left.
 - day_type, when present, says the day was a leave, part-day leave, half day, holiday or week off.
 
 Situations that are easy to get wrong:
@@ -60,7 +64,8 @@ SUMMARY = """executive_summary: 3 short paragraphs, in order of importance. Open
 of the day and its cause if the facts show one. Then the work done (tell what it was, not only a list of
 apps), and one point to watch."""
 
-METRICS = """metrics_headline and metrics_note: how the measures stand against their goals, and what to fix first."""
+METRICS = """metrics_headline and metrics_note: how the measures stand against their goals, and what to fix first.
+metrics_note is at most 2 sentences about what matters most. Do not list every measure."""
 
 PROGRESS = """progress_note: worked against expected time, late days and short days for the week and month."""
 
@@ -73,7 +78,7 @@ ACTIVITIES = """activities_headline and activities_note: which apps the time wen
 earlier days. Do not mention tasks, AI tools or lateness. apps lists only the largest apps; apps_used is how
 many were used."""
 
-AI_USE = """apps_headline and apps_note: AI tool use only. When the total is 0m, say only that no AI tool was used."""
+AI_USE = """apps_headline and apps_note: AI tool use only. When the total is 0m, say only that no AI tool was detected."""
 
 IDLE = """idle_summary, idle_headline and idle_note: idle time only: how much, when it fell and what that suggests."""
 
@@ -81,7 +86,7 @@ HOURS = """hours_headline and hours_note: the hourly activity only, meaning the 
 average. Say a break explains a dip only if breaks_explain_low_hours is true."""
 
 TASKS = """tasks_headline and tasks_note: the listed tasks only: what is overdue, undated or due soon, and what to
-pick first. When count is 0, say that no task is overdue, undated or due within 7 days, and leave tasks_note
+pick first. A task with only a missing due date needs a date; do not say to prioritise it. When count is 0, say that no task is overdue, undated or due within 7 days, and leave tasks_note
 empty. Never say there are no open tasks. If nothing separates the tasks, say what information is missing."""
 
 CLOSING = """Write the closing notes: strengths, improve, action.
@@ -94,7 +99,7 @@ strengths
 
 improve
 1. First, missed goals and clear drops.
-2. If none, a met goal that still has room to grow. Say it is on target and could go higher.
+2. A goal that was met never goes here, even when it is below earlier days.
 
 action
 - One practical next step for each problem or improve point.
@@ -104,7 +109,7 @@ Each point appears in one list only. Return an empty list only when the facts tr
 
 Example from another day (copy the style, never the figures):
 {"strengths": ["Focus met its goal at 72%."],
- "improve": ["Productivity is on target at 64%, with room to go higher."],
+ "improve": [],
  "action": ["Agree a new due date for the overdue task first thing."]}"""
 
 TREND = """Write the trend summary in 2-3 sentences.
@@ -155,6 +160,7 @@ def alerts_prompt(types):
 BREAKS = """Suggest break times to the person, as "you". They are optional.
 lunch_tip and tea_tip: 1 sentence that contains suggested_time copied exactly.
 lunch_why and tea_why: the reason from the past trend, using only what is present.
+Say "usual" only when usual_break_start is present; otherwise say on how many days a break was seen.
 Do not promise that a break will improve results. Empty strings for a break that is missing."""
 
 TIMES = ("day_type", "planned_start", "planned_end", "arrived", "left", "arrived_late_by", "left_before_planned_end_by",
@@ -244,6 +250,7 @@ def alerts(facts):
         explained = {"late_start", "idle_outside_breaks"} & set(required) \
             and not facts.get("day_result", {}).get("left_before_planned_end_by")
         if explained and re.search(SHORTFALL, a["title"], re.I): return "a fixed alert already explains it"
+        if met_named(a["title"], facts.get("day_result", {})): return "that goal was met"
         return ok(f"{a['title']}. {a['message']}")
     def reject(o):
         found, seen = {}, set()
@@ -293,7 +300,10 @@ def write(model, facts):
             if k in found:
                 logging.warning("AI field trimmed: %s | reason: %s | text: %r", k, found[k], v)
                 v = trimmed(v, facts, k) if v else None
+            if k == "metrics_note" and v: v = " ".join(re.split(r"(?<=[.!?])\s+", v)[:2])
             # The model answered but had nothing for a closing list.
-            if model is Sections and k in CLOSING_LISTS and not v: v = ["Nothing notable for this day."]
+            if model is Sections and k in CLOSING_LISTS and not v:
+                missed = any(str(m.get("result", "")).startswith("goal missed") for m in measures_of(facts))
+                v = ["No target was missed today." if k == "improve" and measures_of(facts) and not missed else "Nothing notable for this day."]
             out[k] = v
     return out

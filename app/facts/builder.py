@@ -28,6 +28,7 @@ def metric_rows(r, targets):
 
     def add(name, today, avg, target, fmt, higher, unit, met=None, gap=None, goal=None, show=None):
         change = trend = ""
+        if avg is not None and fmt is not pct: avg = round(avg)  # subtract what the reader sees
         if avg is not None and today is not None:
             diff = round(today - avg, 1)
             if round(diff): 
@@ -124,8 +125,13 @@ def period_facts(p):
 
 def breaks_taken(r):
     """The breaks that were really found. Break wording is used only when this lists one."""
-    found = [{"type": b["kind"], "from": b["start"], "to": b["end"], "counted_as_break": hm(b["break_min"])}
-             for b in r["idle"]["blocks"] if b["kind"]]
+    def one(b):
+        h, m = map(int, b["start"].split(":"))
+        out = {"type": b["kind"], "break_from": b["start"], "break_to": clock((h * 60 + m + b["break_min"]) % 1440),
+               "break_time": hm(b["break_min"])}
+        if b.get("idle_min"): out.update(idle_beyond_allowance=hm(b["idle_min"]), idle_until=b["end"])
+        return out
+    found = [one(b) for b in r["idle"]["blocks"] if b["kind"]]
     return found or "none"
 
 def day_span(k):
@@ -197,6 +203,7 @@ def overview_facts(r, targets):
         "lateness": lateness(k["late"]["today"], s),
         "measures": measures(r),
         "measure_counts": dict(goals_met=len(judged) - len(missed), goals_checked=len(judged),
+                               met=[m["name"] for m in judged if m["met"]], missed=[m["name"] for m in missed],
                                missed_but_better_than_before=[m["name"] for m in missed if m["trend"] == "good"],
                                missed_and_worse_than_before=[m["name"] for m in missed if m["trend"] == "bad"]),
         "week": period_facts(r["progress"]["week"]), "month": period_facts(r["progress"]["month"]),
@@ -224,9 +231,12 @@ def day_facts(r):
             h = int(b["start"][:2])
             part["before 12:00" if h < 12 else "12:00 to 16:00" if h < 16 else "after 16:00"] += b["idle_min"]
     block = lambda b: {"from": b["start"], "to": b["end"], "length": hm(b["min"]),
-                       "type": b["kind"] or "idle", "idle_part": hm(b["idle_min"])}
+                       "type": b["kind"] or "idle", "idle_beyond_allowance": hm(b["idle_min"])}
     before = r["averages"]["after_break"]
     before = None if before is None else round(before)
+    usual_total = r["key_metrics"]["idle"]["avg_7"]
+    gap = lambda now, base: None if base is None else "the same" if now == base else \
+        f'{hm(now - base)} {"higher" if now > base else "lower"}'
     return {
         "name": r["employee"], **attendance_times(r),
         "time_from_arrival_to_leaving": day_span(k),
@@ -246,7 +256,9 @@ def day_facts(r):
                      outside_breaks=None if taken == "none" else hm(i["after_break_min"]),
                      intervals=i["intervals"], longest_blocks=[block(b) for b in i["top_3"]],
                      pattern=i["pattern"], most_idle_fell=max(part, key=part.get) if part else None,
-                     history=history(hm(before), days, compared(i["after_break_min"], before))),
+                     total_history=history(hm(usual_total), days, gap(i["total_min"], usual_total)),
+                     outside_breaks_history=None if taken == "none" else
+                         history(hm(before), days, gap(i["after_break_min"], before))),
     }
 
 def breaks_explain_low(r):

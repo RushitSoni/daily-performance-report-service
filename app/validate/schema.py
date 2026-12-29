@@ -68,6 +68,55 @@ BLAME = re.compile(r"\b(break|lunch|tea)\b[^.]*\b(explains?|accounts? for|reason
 AROUND_BREAK = re.compile(r"\b(after|during|before|since)\s+(the\s+|a\s+|their\s+|his\s+|her\s+)?(breaks?|lunch|tea)\b", re.I)
 NEGATED = re.compile(r"\b(not|no|neither|cannot)\b|n't", re.I)
 
+# "The shift began at X and ended at Y": both must be the planned times, not arrival and leaving.
+SHIFT_START = re.compile(r"\bshift (?:began|started|ran from|was from)(?: at)? (\d{1,2}:\d{2})"
+                         r"(?:(?: and (?:ended|finished)(?: at)?| to| until) (\d{1,2}:\d{2}))?", re.I)
+SHIFT_END = re.compile(r"\bshift (?:ended|finished)(?: at)? (\d{1,2}:\d{2})", re.I)
+AI_UNUSED = re.compile(r"\bno AI tools? (?:was|were) used\b|\bdid not use (?:any )?AI\b", re.I)
+
+def wrong_shift(s: str, facts: dict) -> bool:
+    day = facts.get("day_result") or facts
+    if "planned_start" not in day and "arrived" not in day: return False
+    start, end = day.get("planned_start"), day.get("planned_end")
+    return any(m[1] != start or (m[2] and m[2] != end) for m in SHIFT_START.finditer(s)) \
+        or any(m[1] != end for m in SHIFT_END.finditer(s))
+
+# How each judged measure is named in a sentence.
+SAID = {"Active Time": r"active (time|hours)", "Attendance": r"attendance", "Arrival": r"arrival",
+        "Late": r"late (arrival|start)", "Leaving": r"leaving", "Idle Outside Breaks": r"idle outside breaks",
+        "Idle Time": r"idle time", "Productivity": r"productivity", "Focus": r"focus(?! on)",
+        "Efficiency": r"efficiency"}
+ALL_MET = re.compile(r"\ball (the )?other (metrics|measures|goals|targets)\b[^.,]*\b(met|on target)\b", re.I)
+IDLE_DURING = re.compile(r"\bidle\b[^.]*\bduring (a |the |their )?(tea|lunch)\b", re.I)
+BREAK_SPAN = re.compile(r"\b(lunch|tea)(?: break)? from (\d{1,2}:\d{2}) to (\d{1,2}:\d{2})", re.I)
+DIFF = re.compile(r"(\d+h(?: \d+m)?|\d+m) (higher|lower|more|less) than", re.I)
+
+def measures_of(facts: dict) -> list:
+    return facts.get("measures") or facts.get("day_result", {}).get("measures") or []
+
+def named(text: str, names) -> list:
+    text = re.sub(r"idle (time )?outside (of )?(scheduled )?breaks", "idle outside breaks", text, flags=re.I)
+    return [n for n in names if n in SAID and re.search(rf"\b{SAID[n]}\b", text, re.I)]
+
+def met_named(text: str, facts: dict) -> list:
+    """Measures the text names that met their goal."""
+    return named(text, [m["name"] for m in measures_of(facts) if m.get("result") == "goal met"])
+
+def wrong_break(s: str, facts: dict):
+    if IDLE_DURING.search(s): return "that idle time was beyond the break allowance, not during the break"
+    taken = facts.get("breaks_taken") or facts.get("day_result", {}).get("breaks_taken")
+    if not isinstance(taken, list): return None
+    spans = {(b["type"], b["break_from"], b["break_to"]) for b in taken if "break_from" in b}
+    if spans and any((m[1].lower(), m[2], m[3]) not in spans for m in BREAK_SPAN.finditer(s)):
+        return "a break runs only from break_from to break_to"
+
+def wrong_idle_change(s: str, facts: dict):
+    past = (facts.get("idle") or {}).get("total_history")
+    m = DIFF.search(s)
+    if not past or not m or "idle" not in s.lower() or "outside" in s.lower(): return None
+    if amount(m[1]) != amount(past["today_is"]):
+        return f"total idle time is {past['today_is']} than before"
+
 def amount(q):
     if q.endswith("%"): return float(q[:-1])
     return sum(int(n) * (60 if unit == "h" else 1) for n, unit in re.findall(r"(\d+)([hm])", q))
@@ -79,6 +128,15 @@ def false_claim(text: str, facts: dict):
     lateness = facts.get("lateness") or {}
     streak = lateness.get("recorded_days_late_in_a_row")
     for s in re.split(r"(?<=[.!?])\s+", text):
+        if wrong_shift(s, facts):
+            return "the shift times are planned_start and planned_end; arrived and left are when the person worked"
+        if problem := wrong_break(s, facts) or wrong_idle_change(s, facts):
+            return problem
+        missed = [m["name"] for m in measures_of(facts) if str(m.get("result", "")).startswith("goal missed")]
+        if missed and ALL_MET.search(s) and (named(s, missed) or "low hour" in s.lower()):
+            return "a missed goal cannot be listed among the goals met"
+        if AI_UNUSED.search(s):
+            return "only app names are recorded, so say no AI tool was detected"
         if SAME.search(s) and not NEGATED.search(s) and len({amount(q) for q in QTY.findall(s)}) > 1:
             return "it calls two different figures the same"
         for m in THAN.finditer(s):
@@ -133,9 +191,19 @@ def field_claim(field, text: str, facts: dict):
     """Wrong meanings that depend on where the text is shown."""
     if any(NO_HISTORY.search(s) and "28 days" not in s for s in re.split(r"(?<=[.!?])\s+", text)):
         return "say this is only within the last 28 days"
+    if field == "idle_summary" and not re.search(r"[A-Za-z]{3}", text): return "write a full sentence, not only a figure"
     if MISSED_DAY.search(text): return "the person worked that day, arriving late is not missing the shift"
     if field in ("rank_headline", "rank_note") and NOT_IN_SCORE.search(text):
         return "the rank score uses only attendance, punctuality and idle time outside breaks"
+    if field == "improve" and met_named(text, facts):
+        return "a goal that was met is not something to improve, even when it is below the earlier average"
+    if field and field.startswith(("lunch_", "tea_")) and re.search(r"\busual", text, re.I):
+        if not (facts.get(field.split("_")[0]) or {}).get("usual_break_start"):
+            return "this break was seen on too few days to call it usual"
+    tasks = facts.get("open_tasks", {}).get("list", [])
+    if field in ("tasks_headline", "tasks_note") and tasks and all(t["state"] == "no due date" for t in tasks) \
+            and re.search(r"\bprioriti", text, re.I):
+        return "say only that the task needs a due date"
     if field == "strengths":
         missed = [m["name"] for m in facts.get("day_result", {}).get("measures", [])
                   if str(m.get("result", "")).startswith("goal missed")]

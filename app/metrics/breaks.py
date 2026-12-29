@@ -58,14 +58,15 @@ def facts(name, tips):
     n = tips["days"]
     out = dict(name=name, period="last 4 weeks", days_used=n, lunch=None, tea=None)
     for s in tips["slots"]:
+        usual = s["usual_start"] if 2 * s["break_days"] >= n else None
         out[s["kind"]] = dict(
             suggested_time=s["time"], length=f"{s['minutes']} minutes",
             quieter_hour=hour_text(s["quiet_hour"]) if s["dip"] else None,
             activity_in_that_hour=f"{s['quiet_pct']}%" if s["dip"] else None,
             activity_across_the_day=f"{s['day_pct']}%",
             lowest_hour_on=f"{s['lowest_days']} of {n} days" if s["dip"] and s["lowest_days"] else None,
-            usual_break_start=s["usual_start"],
-            breaks_seen_on=f"{s['break_days']} of {n} days" if s["usual_start"] else None,
+            usual_break_start=usual,
+            breaks_seen_on=f"{s['break_days']} of {n} days" if s["break_days"] else None,
             calls_in_that_hour_on=f"{s['call_days']} of {n} days" if s["call_days"] else None)
     if tips["logged"]:
         g = tips["logged"]

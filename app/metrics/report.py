@@ -143,7 +143,8 @@ def day_figures(rows, start_at, end_at, idle_min, plan=None):
     windows = breaks_of(plan["parts"] or [default_hours])
     breaks = find_breaks(gaps, windows)
     expected = full_day(plan["normal"]) * plan["share"] if scheduled else 0
-    late = (first - (midnight + start_at)).total_seconds() / 60 if scheduled else 0
+    # Whole minutes, as the arrival time is shown: 16:10:59 is 16:10, so 6h 10m late.
+    late = (first.replace(second=0, microsecond=0) - (midnight + start_at)).total_seconds() / 60 if scheduled else 0
     by_task = group(p, lambda r: r["task_id"])
     # A very short day says nothing about productivity.
     least = min_active(plan, default_hours)

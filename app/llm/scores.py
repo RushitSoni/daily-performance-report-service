@@ -73,7 +73,9 @@ CATEGORIES: give every app in apps exactly one category, Work or Non-work.
 - Use the app name as the key, copied exactly. Judge by the name, its window titles and the person's work.
 - Password managers, file managers, terminals, emulators, system tools and time trackers are Work.
 - Non-work only for entertainment, social media, games, shopping or clear personal use. When unsure, choose Work.
-- The productivity score must agree with these categories."""
+- The productivity score must agree with these categories.
+- In productivity_reason, never say "nearly all" or "almost all" about a group of apps or tools.
+  Name the main apps instead."""
 
 def stretches(pieces, key, join=60):
     """[start, end, key] runs of the same key with no break longer than join seconds."""
@@ -117,11 +119,16 @@ def facts(f, tasks, department):
 
 _cache = {}  # (employee_id, date) -> scores, so every part of one report shows the same figures
 
+# A share of the day claimed for some of the apps, which code cannot confirm.
+OVERSTATED = re.compile(r"\b(nearly|almost) all\b[^.]*\b(tools?|apps?|applications?)\b", re.I)
+
 def _bad(out, data):
     found = {k: "these numbers are not in the facts" for k in (f"{n}_reason" for n in NAMES)
              if wrong_numbers(out[k], data)}
     missing = [a["app"] for a in data.get("apps", []) if out["categories"].get(a["app"]) not in ("Work", "Non-work")]
     if missing: found["categories"] = f"give Work or Non-work for: {', '.join(missing)}"
+    if OVERSTATED.search(out["productivity_reason"]):
+        found["productivity_reason"] = "name the main apps without saying nearly all or almost all"
     return found or None
 
 def get(key, r, ask_model):
@@ -135,6 +142,7 @@ def get(key, r, ask_model):
     for n in NAMES:
         out[n] = None if out[n] == "Not scored" or not r["scorable"] else int(out[n])
         if not r["scorable"] or wrong_numbers(out[f"{n}_reason"], data): out[f"{n}_reason"] = ""
+    if OVERSTATED.search(out["productivity_reason"]): out["productivity_reason"] = ""
     _cache[key] = out
     return out
 
