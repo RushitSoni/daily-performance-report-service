@@ -3,7 +3,7 @@ import httpx
 from pydantic import create_model
 from app import config as cfg
 from app.llm import usage
-from app.validate.schema import ALERT_TYPES, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields
+from app.validate.schema import Alert, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields, CLOSING_LISTS
 
 RULES = """You write a daily work report that an employee and their manager will read.
 Before writing, reason about what the facts mean: what matters most, what is connected and what is minor.
@@ -17,6 +17,7 @@ How to read the facts (the same shape for every person and day):
 - breaks_taken lists the only breaks of the day. When it is "none", no sentence says that something
   happened before, during or after a break.
 - planned_start and planned_end are the schedule. arrived and left are what the person did.
+- day_type, when present, says the day was a leave, part-day leave, half day, holiday or week off.
 
 Situations that are easy to get wrong:
 - History covers only the last 28 days. If you say there is no earlier day, or that today is the first
@@ -27,7 +28,7 @@ Situations that are easy to get wrong:
   only means no gaps between arriving and leaving.
 - A task that is not marked done was worked on, not completed.
 - Nothing to report (no AI use, no idle time, no low hour): say so in one sentence and add nothing else.
-- No clear second action or strength: give one. Never pad with general advice such as using time well.
+- Never pad with general advice such as using time well.
 
 How to write well:
 - Lead with what matters. Missed targets and clear changes matter more than small differences on a target that is met.
@@ -84,34 +85,79 @@ TASKS = """tasks_headline and tasks_note: the listed tasks only: what is overdue
 pick first. When count is 0, say that no task is overdue, undated or due within 7 days, and leave tasks_note
 empty. Never say there are no open tasks. If nothing separates the tasks, say what information is missing."""
 
-ALERT_TEXT = """One field for each alert type: late_start, idle_outside_breaks, low_hours, short_hours, early_leave,
-low_productivity, low_efficiency, overdue_tasks, undated_tasks. For each type in alerts write 1 or 2 sentences:
-what happened, the figure against its limit, and what to follow up. Add the earlier figure and how often this
-week only when the facts give them. Every type in alerts needs text. Empty string for a type not in alerts."""
+CLOSING = """Write the closing notes: strengths, improve, action.
+Up to 3 short points each, most meaningful first.
+Try to find something for each list, using only the facts.
 
-CLOSING = """strengths, improve, action: up to 3 short points each, the most meaningful first.
-strengths: only the results listed in standout_results. Meeting a target is not a strength. If there is no
-standout_results, return an empty list.
-improve: the problems. action: next steps without repeating the problem. Each action is a different step."""
+strengths
+1. First, results listed in day_result.standout_results.
+2. If none, a goal met or a clear gain over earlier days. Call it what it is, not outstanding.
 
-TREND = """trend: how active time compares with the earlier days. If earlier_days_recorded is 0, say there is no
-earlier day in the last 28 days to compare with."""
+improve
+1. First, missed goals and clear drops.
+2. If none, a met goal that still has room to grow. Say it is on target and could go higher.
 
-ALERTS = """Find anything else on this day that needs an alert. An alert is something a manager should act on
-or follow up.
-- already_raised lists the alerts that are shown already. Never repeat them or their cause.
-- Look at the other facts, such as tasks, goals that were missed and changes against earlier days.
-- level: High needs follow-up today, Medium is worth a follow-up, Low is only worth watching.
-- title: up to 6 words. message: 1 or 2 sentences saying what happened against which figure.
-- One alert for each separate matter. An empty list is a good answer when nothing else needs attention.
+action
+- One practical next step for each problem or improve point.
+- alerts is already shown to the reader. Never restate an alert. Say what to do about it, starting with High ones.
+
+Each point appears in one list only. Return an empty list only when the facts truly give nothing.
+
+Example from another day (copy the style, never the figures):
+{"strengths": ["Focus met its goal at 72%."],
+ "improve": ["Productivity is on target at 64%, with room to go higher."],
+ "action": ["Agree a new due date for the overdue task first thing."]}"""
+
+TREND = """Write the trend summary in 2-3 sentences.
+Study today, recent_days, patterns and the averages, and point out at least one real pattern.
+Choose what matters most, for example:
+- a measure rising or falling over several days
+- something repeating, such as late arrivals or long idle time (take the counts from patterns)
+- today standing out from the usual, or staying steady
+Do not just restate today's figures. Call it a trend only when 3 or more days show it; with fewer,
+call it a comparison. If earlier_days_recorded is 0, say there is no earlier day in the last 28 days
+to compare with.
+
+Example from another day (copy the style, never the figures):
+"Late arrival repeated on 3 of the last 5 recorded days, while active time stayed close to its usual level." """
+
+ALERTS = """Write the alerts for this day. An alert is something a manager should act on or follow up.
+
+1. Write one alert for every item in must_include. Keep its type and level.
+2. Add another alerts and extend list, only for a separate problem in the facts.
+   Do not repeat a cause already covered. Adding none is fine.
+
+Each alert: type, level, title (up to 6 words), message (1-2 sentences: what happened, the figure
+against its limit, explanation of it briefly). Add the earlier figure or how often this week only when the
+facts give them.
+Levels: High = follow up today. Medium = worth a follow-up. Low = only watch.
 Return only JSON that matches the schema."""
+
+# One example per kind of alert. Only those that apply today are sent.
+EXAMPLES = {
+    "late_start": ("High", "Late start", "Arrived 1h 10m late, beyond the 1m grace period. Confirm the reason."),
+    "idle_outside_breaks": ("Medium", "Idle outside breaks", "Idle time outside breaks was 52m against a 30m limit. Check what caused the gaps."),
+    "low_hours": ("Medium", "Low activity hours", "Activity was under 30% at 11AM and 3PM. Ask what took place in those hours."),
+    "short_hours": ("High", "Short working hours", "Active time was 3h 5m against 8h expected. Confirm whether time is missing."),
+    "early_leave": ("Medium", "Left early", "Left 45m before the planned end. Confirm it was agreed."),
+    "low_productivity": ("Medium", "Productivity below target", "Productivity was 41% against a 60% target. Check the kind of work done."),
+    "low_efficiency": ("Medium", "Efficiency below target", "Efficiency was 38% against a 60% target. Review how the day was used."),
+    "overdue_tasks": ("High", "Overdue tasks", "2 tasks are past their due date. Agree new dates or close them."),
+    "undated_tasks": ("Low", "Tasks without due date", "3 open tasks have no due date. Add dates so they can be planned."),
+}
+
+def alerts_prompt(types):
+    examples = [dict(zip(("level", "title", "message"), EXAMPLES[t]), type=t) for t in types if t in EXAMPLES]
+    if not examples: return f"{RULES}\n\n{ALERTS}"
+    return (f"{RULES}\n\n{ALERTS}\n\nExamples from another day. Copy the style, never the figures:\n"
+            + "\n".join(json.dumps(x) for x in examples))
 
 BREAKS = """Suggest break times to the person, as "you". They are optional.
 lunch_tip and tea_tip: 1 sentence that contains suggested_time copied exactly.
 lunch_why and tea_why: the reason from the past trend, using only what is present.
 Do not promise that a break will improve results. Empty strings for a break that is missing."""
 
-TIMES = ("planned_start", "planned_end", "arrived", "left", "arrived_late_by", "left_before_planned_end_by",
+TIMES = ("day_type", "planned_start", "planned_end", "arrived", "left", "arrived_late_by", "left_before_planned_end_by",
          "earlier_history")
 
 # Each section is written on its own: (fields, facts it may see, instructions). None means all facts.
@@ -130,8 +176,7 @@ PARTS = {
     Hours: [(("hours_headline", "hours_note"), None, HOURS)],
     Sections: [
         (("tasks_headline", "tasks_note"), ("open_tasks",), TASKS),
-        (ALERT_TYPES, ("alerts",), ALERT_TEXT),
-        (("strengths", "improve", "action"), ("day_result", "open_tasks", "alerts"), CLOSING),
+        (CLOSING_LISTS, ("day_result", "open_tasks", "alerts"), CLOSING),
         (("trend",), ("trend",), TREND)],
     BreakTips: [(tuple(BreakTips.model_fields), None, BREAKS)],
 }
@@ -184,28 +229,42 @@ RAISED = dict(late_start=r"\blate\b|\barriv", idle_outside_breaks=r"\bidle\b", l
 SHORTFALL = r"\bactive (time|hours)\b|\battendance\b|\b(work(ing|ed)?) (time|hours)\b|\bshort (work(ing)? )?day\b"
 
 def alerts(facts):
-    """Extra alerts from the model, on top of the fixed ones. Empty when it has none or gives no usable answer."""
+    """One call for all alerts. Returns (messages for the alerts code raised, extra alerts)."""
     ok = checker(facts)
-    raised = facts.get("already_raised")
-    raised = [] if raised in (None, "none") else list(raised)
+    required = {a["type"]: a for a in facts.get("must_include") or []}
     def why(a):
-        if any(re.search(RAISED[k], a["title"], re.I) for k in raised): return "it repeats a fixed alert"
+        if any(re.search(RAISED[k], a["title"], re.I) for k in required): return "it repeats a fixed alert"
         # Late start or idle time already accounts for the short hours, unless the person also left early.
-        explained = {"late_start", "idle_outside_breaks"} & set(raised) \
+        explained = {"late_start", "idle_outside_breaks"} & set(required) \
             and not facts.get("day_result", {}).get("left_before_planned_end_by")
         if explained and re.search(SHORTFALL, a["title"], re.I): return "a fixed alert already explains it"
         return ok(f"{a['title']}. {a['message']}")
     def reject(o):
-        return {a["title"]: w for a in o["alerts"] if (w := why(a))} or None
-    out = ask(f"{RULES}\n\n{ALERTS}", facts, Alerts, reject=reject)
+        found, seen = {}, set()
+        for a in o["alerts"]:
+            if a["type"] in required:
+                seen.add(a["type"])
+                if problem := ok(a["message"]): found[a["type"]] = problem
+            elif problem := why(a): found[a["title"]] = problem
+        found.update({t: "it is missing" for t in required if t not in seen})
+        return found or None
+
+    out = ask(alerts_prompt(required), facts, Alerts, reject=reject)
+    messages, extra = dict.fromkeys(required), []
     if out is None:
-        logging.warning("AI extra alerts unavailable")
-        return []
-    good = []
+        logging.warning("AI alerts unavailable")
+        return messages, extra
     for a in out["alerts"]:
-        if w := why(a): logging.warning("AI alert dropped | reason: %s | alert: %r", w, a)
-        else: good.append(a)
-    return sorted(good, key=lambda a: ("High", "Medium", "Low").index(a["level"]))
+        if a["type"] in required:
+            # Code keeps the type and level; only the wording is the model's.
+            text = a["message"]
+            if problem := ok(text):
+                logging.warning("AI field trimmed: %s | reason: %s | text: %r", a["type"], problem, text)
+                text = trimmed(text, facts)
+            messages[a["type"]] = messages[a["type"]] or text or None
+        elif problem := why(a): logging.warning("AI alert dropped | reason: %s | alert: %r", problem, a)
+        else: extra.append(dict(a, type="extra"))
+    return messages, sorted(extra, key=lambda a: ("High", "Medium", "Low").index(a["level"]))
 
 def insights(titles, unknown):
     return ask(INSIGHTS, {"window_titles": [t[:120] for t in titles], "unknown_apps": unknown}, Insights)
@@ -215,7 +274,8 @@ def write(model, facts):
     out = dict.fromkeys(model.model_fields)
     required, unused = required_fields(model, facts), unused_fields(model, facts)
     for fields, keys, prompt in PARTS[model]:
-        if not required & set(fields): continue  # nothing to say, for example no rank or no fixed alert
+        # The closing lists may come back empty, but the model is always asked for them.
+        if fields != CLOSING_LISTS and not required & set(fields): continue  # nothing to say, for example no rank
         part = create_model(f"{model.__name__}_{fields[0]}", **{f: (model.model_fields[f].annotation, ...) for f in fields})
         data = facts if keys is None else {k: facts[k] for k in keys if k in facts}
         reply = ask(f"{RULES}\n\n{prompt}", data, part,
@@ -223,9 +283,11 @@ def write(model, facts):
         if not reply: continue
         found = problems(reply, facts, model)
         for k, v in reply.items():
-            if k in unused or (k not in required and model is Sections and k != "tasks_note"): continue
+            if k in unused: continue
             if k in found:
                 logging.warning("AI field trimmed: %s | reason: %s | text: %r", k, found[k], v)
                 v = trimmed(v, facts, k) if v else None
+            # The model answered but had nothing for a closing list.
+            if model is Sections and k in CLOSING_LISTS and not v: v = ["Nothing notable for this day."]
             out[k] = v
     return out

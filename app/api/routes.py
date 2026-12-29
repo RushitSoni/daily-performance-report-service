@@ -9,8 +9,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import config
 from app.data import queries as q
 from app.metrics import breaks as br
-from app.facts.builder import (alerts_input, hours_input, classify, day_facts, idle_pattern, metric_rows, overview_facts,
-                                rank_summary, section_facts)
+from app.facts.builder import (alerts_input, closing_input, hours_input, classify, day_facts, idle_pattern, metric_rows, overview_facts,
+                                rank_summary)
 from app.llm import client as llm, usage
 from app.metrics.report import build
 from app.validate.schema import BreakTips, Day, Hours, Overview, Sections
@@ -18,10 +18,16 @@ from app.validate.schema import BreakTips, Day, Hours, Overview, Sections
 router = APIRouter()
 _engine = None
 
+class Seen(BaseModel):
+    level: str
+    title: str
+    message: str
+
 class Ask(BaseModel):
     employee_id: int
     date: date
     categories: dict[str, str] = {}  # the model's choices from the "apps" request
+    alerts: list[Seen] = []  # the extra alerts from the "alerts" request
 
 def db(fn):
     global _engine
@@ -88,7 +94,9 @@ def ai_text(group: str, a: Ask):
             if tip and why and s["time"] in tip:
                 out.update({f"{s['kind']}_tip": tip, f"{s['kind']}_why": why})
         return {"text": out}
-    if group == "alerts": return {"alerts": llm.alerts(alerts_input(r))}
+    if group == "alerts":
+        messages, extra = llm.alerts(alerts_input(r))
+        return {"text": messages, "alerts": extra}
     if group == "overview": return {"text": llm.write(Overview, overview_facts(r, config.TARGETS))}
     if group == "day": return {"text": llm.write(Day, day_facts(r))}
-    return {"text": {**llm.write(Hours, hours_input(r)), **llm.write(Sections, section_facts(r))}}
+    return {"text": {**llm.write(Hours, hours_input(r)), **llm.write(Sections, closing_input(r, a.alerts))}}

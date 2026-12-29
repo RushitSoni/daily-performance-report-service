@@ -8,4 +8,14 @@ def test_history_claim_names_the_period():
 def test_strengths_need_a_standout_result():
     facts = {"alerts": {"short_hours": {}}, "open_tasks": {"count": 0}, "day_result": {"standout_results": []}}
     need = required_fields(Sections, facts)
-    assert "strengths" not in need and "short_hours" in need and "low_efficiency" not in need
+    assert not need & {"strengths", "improve", "action"} and "trend" in need
+
+def test_closing_lists_are_always_asked_for_and_empty_ones_get_a_message(monkeypatch):
+    from app.llm import client
+    asked = []
+    def fake(system, data, model, reject=None):
+        asked.append(model.__name__)
+        return {f: [] if f in ("strengths", "improve", "action") else "" for f in model.model_fields}
+    monkeypatch.setattr(client, "ask", fake)
+    out = client.write(Sections, {"alerts": {}, "open_tasks": {"count": 0}, "day_result": {}})
+    assert "Sections_strengths" in asked and out["improve"] == ["Nothing notable for this day."]

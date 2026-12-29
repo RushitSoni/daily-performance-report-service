@@ -1,5 +1,6 @@
 """All SQL lives here. Nothing here changes data."""
 from sqlalchemy import text  #SQLAlchemy's text() tells SQLAlchemy that the supplied string is a SQL query.
+from app.metrics.schedule import Calendar
 
 
 #c = database connection.
@@ -43,19 +44,20 @@ def activity_all(c, start, end):
 def settings(c):
     return _all(c, "SELECT * FROM settings WHERE deleted_at IS NULL ORDER BY id LIMIT 1")[0]
 
-#Find which shift was assigned to an employee on a particular date.
-#This is important when calculating working hours, late arrival, and shift coverage.
-def shift(c, user, day):
-    r = _all(c, """SELECT s.start_time, s.end_time FROM shift_assignments a JOIN shifts s ON s.id=a.shift_id
-      WHERE a.appuser_id=:u AND a.start_date<=:d AND a.deleted_at IS NULL
-      ORDER BY a.start_date DESC, a.id DESC LIMIT 1""", u=user, d=day)
-    return r[0] if r else None
-
-#Find dates when an employee was on leave or had a holiday.
-def off_days(c, user, start, end):
-    r = _all(c, """SELECT date, is_on_leave, is_holiday FROM member_daily_stats
-      WHERE member_id=:u AND date BETWEEN :s AND :e AND (is_on_leave=1 OR is_holiday=1)""", u=user, s=start, e=end)
-    return {x["date"]: "Leave" if x["is_on_leave"] else "Holiday" for x in r}
+#Everything needed to work out the required time of each day, loaded once per report.
+def calendar(c, settings, start, end):
+    return Calendar(settings,
+        assignments=_all(c, """SELECT a.id, a.appuser_id, a.shift_id, a.start_date, a.end_date,
+              s.start_time, s.end_time, s.working_days, s.special_day_rules
+            FROM shift_assignments a JOIN shifts s ON s.id=a.shift_id WHERE a.deleted_at IS NULL"""),
+        segments=_all(c, "SELECT id, shift_id, start_time, end_time, order_index FROM shift_segments"),
+        holidays=_all(c, """SELECT start_date, end_date FROM holidays
+            WHERE deleted_at IS NULL AND status=1 AND type<>'Optional'
+              AND start_date<=:e AND COALESCE(end_date,start_date)>=:s""", s=start, e=end),
+        leaves=_all(c, """SELECT employee_id, leave_from, leave_to, duration, start_time, end_time FROM leaves
+            WHERE deleted_at IS NULL AND status='Approved' AND leave_from<=:e AND leave_to>=:s""", s=start, e=end),
+        stats=_all(c, """SELECT member_id, date, is_on_leave, is_holiday FROM member_daily_stats
+            WHERE date BETWEEN :s AND :e AND (is_on_leave=1 OR is_holiday=1)""", s=start, e=end))
 
 def logged_breaks(c, user, start, end):
     return _all(c, """SELECT break_count, break_minutes FROM user_breaks_daily

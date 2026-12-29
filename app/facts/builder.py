@@ -1,6 +1,7 @@
 """Small, pre-formatted facts for the model, so it copies and never calculates.
 All written text on the report comes from the model."""
 from collections import defaultdict
+from app import config
 from app.metrics.report import hour_name
 
 IDLE_OUTSIDE = "Idle Outside Breaks"
@@ -33,25 +34,27 @@ def metric_rows(r, targets):
                 change = ("▲ " if diff > 0 else "▼ ") + unit(abs(diff))
                 trend = "good" if (diff > 0) == higher else "bad"
             else: change = "No change"
-        if met is None and target is not None:
+        if met is None and target is not None and today is not None:
             met = today >= target if higher else today <= target
         if met is False and gap is None:
             gap = f'{unit(round(abs(target - today), 1))} {"short" if higher else "over"}'
         if met and trend == "bad": trend = ""  # still on target: a small dip is not shown as bad
         rows.append(dict(name=name, today=show or fmt(today), avg=fmt(avg) if avg is not None else "—",
-                         target=goal or (("≥ " if higher else "≤ ") + fmt(target) if target is not None else "—"),
+                         target=goal if goal and target is not None else (("≥ " if higher else "≤ ") + fmt(target) if target is not None else "—"),
                          change=change or "—", trend=trend, met=met, gap="" if met is None else "On target" if met else gap))
 
     mins_ = lambda x: hm(x)
-    add("Active Time", k["active"]["today"], k["active"]["avg_7"], k["expected_min"], mins_, True, mins_)
-    add("Attendance", k["attendance"]["today"], k["attendance"]["avg_7"], 100, pct, True, pct)
+    planned = r.get("scheduled", True)
+    owed = lambda x: x if planned else None  # nothing is judged against a day that owes nothing
+    add("Active Time", k["active"]["today"], k["active"]["avg_7"], owed(k["expected_min"]), mins_, True, mins_)
+    add("Attendance", k["attendance"]["today"], k["attendance"]["avg_7"], owed(100), pct, True, pct)
     late_by = v["arrive_min"] - v["shift_start"]
-    add("Arrival", v["arrive_min"], a["arrive_min"], v["shift_start"], clock, False, mins_,
-        met=late_by <= lim["grace"], gap=f"{hm(k['late']['today'] or late_by)} after shift start", goal=clock(v["shift_start"]))
-    add("Late", k["late"]["today"], k["late"]["avg_7"], 0, mins_, False, mins_, goal="0m")
+    add("Arrival", v["arrive_min"], a["arrive_min"], owed(v["shift_start"]), clock, False, mins_,
+        met=late_by <= lim["grace"] if planned else None, gap=f"{hm(k['late']['today'] or late_by)} after shift start", goal=clock(v["shift_start"]))
+    add("Late", k["late"]["today"], k["late"]["avg_7"], owed(0), mins_, False, mins_, goal="0m")
     early = v["shift_end"] - v["leave_min"]
-    add("Leaving", v["leave_min"], a["leave_min"], v["shift_end"], clock, True, mins_,
-        met=early <= 0, gap=f"{hm(early)} early", goal=clock(v["shift_end"]))
+    add("Leaving", v["leave_min"], a["leave_min"], owed(v["shift_end"]), clock, True, mins_,
+        met=early <= 0 if planned else None, gap=f"{hm(early)} early", goal=clock(v["shift_end"]))
     add(IDLE_OUTSIDE, k["idle_after_break_min"], a["after_break"], lim["idle"], mins_, False, mins_)
     for name, key in (("Productivity", "productivity"), ("Focus", "focus")):
         add(name, k[key]["today"], k[key]["avg_7"], targets[key], pct, True, pct)
@@ -162,7 +165,9 @@ def attendance_times(r):
     """Planned times and what the person did, so a late arrival is never read as a late or missed shift."""
     v, k = r["day_values"], r["key_metrics"]
     late, early = k["late"]["today"], v["shift_end"] - v["leave_min"]
-    return dict(planned_start=clock(v["shift_start"]), planned_end=clock(v["shift_end"]),
+    planned = r.get("scheduled", True)
+    return dict(day_type=r.get("day_type"), planned_start=clock(v["shift_start"]) if planned else None,
+                planned_end=clock(v["shift_end"]) if planned else None,
                 arrived=k["arrival"], left=k["leaving"], arrived_late_by=hm(late) if late else None,
                 left_before_planned_end_by=hm(early) if early > 0 else None,
                 earlier_history=None if r["trend"]["days_in_average"] else "no recorded day in the last 28 days")
@@ -204,7 +209,8 @@ def overview_facts(r, targets):
 def longest_stretch(r):
     k, gaps = r["key_metrics"], r["your_day"]["timeline"]
     to_min = lambda t: int(t[:2]) * 60 + int(t[3:])
-    edges = [k["arrival"]] + [t for g in gaps for t in (g["start"], g["end"])] + [k["leaving"]]
+    breaks = sorted(gaps + r.get("off_blocks", []), key=lambda g: g["start"])
+    edges = [k["arrival"]] + [t for g in breaks for t in (g["start"], g["end"])] + [k["leaving"]]
     a, z = max(zip(edges[::2], edges[1::2]), key=lambda x: to_min(x[1]) - to_min(x[0]))
     return {"from": a, "to": z, "length": hm(to_min(z) - to_min(a))}
 
@@ -306,7 +312,37 @@ def trend_facts(r):
     out.pop("today_is", None)
     if not days:
         out["period_checked"] = "last 28 days"
+    recent = r.get("recent_days") or []
+    if recent:
+        out.update(today=day_row(recent[-1]), recent_days=[day_row(d) for d in recent[:-1]],
+                   patterns=patterns(recent, r["limits"]))
     return out
+
+def day_row(d):
+    pct = lambda v: None if v is None else f"{v}%"
+    return dict(date=d["date"], active=hm(d["active_min"]), productivity=pct(d["productivity"]),
+                focus=pct(d["focus"]), idle_outside_breaks=hm(d["idle_min"]),
+                late=hm(d["late_min"]) if d["late_min"] else "on time")
+
+def patterns(recent, limits):
+    """Counts over today and the recorded days before it, so the model never counts."""
+    def run(key):
+        """How many days in a row, ending today, a figure has kept moving one way."""
+        v = [d[key] for d in recent if d[key] is not None]
+        if recent[-1][key] is None or len(v) < 3: return None
+        for word, moved in (("rising", lambda a, b: b > a), ("falling", lambda a, b: b < a)):
+            n = 1
+            while n < len(v) and moved(v[-n - 1], v[-n]): n += 1
+            if n >= 3: return f"{word} for {n} days in a row"
+    target = config.TARGETS["productivity"]
+    scored = [d for d in recent if d["productivity"] is not None]
+    return dict(days_counted=len(recent),
+                late_days=sum(bool(d["late_min"]) for d in recent),
+                days_over_idle_limit=sum(d["idle_min"] > limits["idle"] for d in recent),
+                days_scored=len(scored),
+                days_below_productivity_target=sum(d["productivity"] < target for d in scored),
+                active_time=run("active_min"), productivity=run("productivity"), focus=run("focus"),
+                idle_outside_breaks=run("idle_min"))
 
 # A strength needs to be well above the target, not only to meet it.
 STANDOUT = dict(productivity=80, efficiency=80, attendance=110)
@@ -322,7 +358,7 @@ def section_facts(r):
     k = r["key_metrics"]
     return {
         "day_result": dict(attendance_times(r), active=hm(k["active"]["today"]), expected_active=hm(k["expected_min"]),
-                           breaks_taken=breaks_taken(r), standout_results=standouts(r), suggested_reminder_minutes_before_shift=15,
+                           breaks_taken=breaks_taken(r), standout_results=standouts(r),
                            measures=[m for m in measures(r) if m["name"] not in ("Peak Hour", "Low Hour")]),
         "open_tasks": task_facts(r),
         "alerts": alert_facts(r),
@@ -334,13 +370,18 @@ def hours_input(r):
     return {"hourly_activity": hourly_facts(r)}
 
 def alerts_input(r):
-    """Everything the model may judge for extra alerts. already_raised is what code has raised."""
+    """Everything the model needs for the alerts. must_include is what code has raised."""
     f = section_facts(r)
-    f.pop("alerts")
-    f["day_result"].pop("suggested_reminder_minutes_before_shift")
+    raised = f.pop("alerts")
     return dict(f, **hours_input(r), lateness=lateness(r["key_metrics"]["late"]["today"], r["summary_facts"]),
                 week=period_facts(r["progress"]["week"]), month=period_facts(r["progress"]["month"]),
-                already_raised=alert_facts(r) or "none")
+                must_include=[dict(type=k, **v) for k, v in raised.items()])
+
+def closing_input(r, extra):
+    """The section facts, with the model's extra alerts beside the fixed ones."""
+    f = section_facts(r)
+    if extra: f["alerts"]["other"] = [dict(level=a.level, title=a.title, message=a.message) for a in extra]
+    return f
 
 def classify(apps, suggested):
     """Applies the model's choice to unclassified apps and returns (chosen, category minutes)."""

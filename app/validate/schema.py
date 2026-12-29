@@ -27,6 +27,7 @@ class Day(BaseModel):
     idle_note: str
 
 class Alert(BaseModel):
+    type: str
     level: Literal["High", "Medium", "Low"]
     title: str
     message: str
@@ -48,21 +49,14 @@ ALERT_TYPES = ("late_start", "idle_outside_breaks", "low_hours", "short_hours", 
                "low_productivity", "low_efficiency", "overdue_tasks", "undated_tasks")
 
 class Sections(BaseModel):
-    late_start: str
-    idle_outside_breaks: str
-    low_hours: str
-    short_hours: str
-    early_leave: str
-    low_productivity: str
-    low_efficiency: str
-    overdue_tasks: str
-    undated_tasks: str
     tasks_headline: str
     tasks_note: str
     strengths: list[str]
     improve: list[str]
     action: list[str]
     trend: str
+
+CLOSING_LISTS = ("strengths", "improve", "action")
 
 # Claims that can be checked against the facts. Each returns a reason, or None.
 SAME = re.compile(r"\b(match(es|ed|ing)?|same as|equal to|in line with|unchanged)\b", re.I)
@@ -123,8 +117,7 @@ def required_fields(model, facts: dict) -> set:
     if model is BreakTips:
         need = {f"{k}_{x}" for k in ("lunch", "tea") if facts[k] for x in ("tip", "why")}
     if model is Sections:
-        need -= set(ALERT_TYPES) - set(facts["alerts"])
-        if facts.get("day_result", {}).get("standout_results") == []: need -= {"strengths"}
+        need -= set(CLOSING_LISTS)  # an empty list is allowed; the page then says so
         if not facts["open_tasks"]["count"]: need -= {"tasks_note"}
     return need
 

@@ -56,7 +56,7 @@ def productivity(rows):
     span_min = max(1, int((p[-1][1] - p[0][0]).total_seconds() // 60))
     return min(100, round(sum(r["inputs"] for r in rows) / span_min / 50 * 100))
 
-def rankings(c, user, day, week, month):
+def rankings(c, user, day, week, month, required):
     """Position among everyone active in the period: that day, that week so far, or that month so far."""
     rows = defaultdict(list)
     for r in q.activity_all(c, min(week, month), day): rows[(r["user_id"], r["date"])].append(r)
@@ -64,7 +64,8 @@ def rankings(c, user, day, week, month):
     for period, start in (("today", day), ("week", week), ("month", month)):
         daily = defaultdict(list)
         for (uid, d), items in rows.items():
-            if d >= start and (v := productivity(items)) is not None: daily[uid].append(v)
+            if d >= start and secs(pieces(items)) >= required(uid, d) and (v := productivity(items)) is not None:
+                daily[uid].append(v)
         score = {u: round(sum(v) / len(v), 1) for u, v in daily.items()}
         if user not in score: return None
         out[period] = dict(rank=1 + sum(v > score[user] for v in score.values()), of=len(score), score=score[user],
@@ -87,28 +88,71 @@ def find_breaks(gaps, windows=None):
             out[i] = (kind, min(length(i), allowed * 60))
     return out
 
-def day_figures(rows, start_at, end_at, idle_min):
+def overlap(a, b, spans):
+    """Seconds of a to b that fall inside the spans."""
+    return sum(max(0, (min(b, y) - max(a, x)).total_seconds()) for x, y in spans)
+
+def without(a, b, spans):
+    """The pieces of a to b that are outside the spans."""
+    out = [(a, b)]
+    for x, y in spans:
+        out = [(s, e) for c, d in out for s, e in ((c, min(d, x)), (max(c, y), d)) if e > s]
+    return out
+
+def breaks_of(parts):
+    """The breaks these hours have. A split shift's own gap already covers the break in its window."""
+    spans = [(int(x.total_seconds() // 60), int(y.total_seconds() // 60)) for x, y in parts]
+    gaps = [(a[1], b[0]) for a, b in zip(spans, spans[1:])]
+    taken = {k for k, (lo, hi) in win.GENERAL.items() for a, b in gaps if min(b, hi) - max(a, lo) >= win.ROOM}
+    return {k: v for x, y in spans for k, v in win.fit(x, y).items() if k not in taken}
+
+def full_day(parts):
+    """Required seconds of a whole day with these hours."""
+    worked = sum((y - x).total_seconds() for x, y in parts)
+    return max(0, worked - sum(dict(lunch=LUNCH_MIN, tea=TEA_MIN)[k] for k in breaks_of(parts)) * 60)
+
+def min_active(plan, default_hours):
+    """Least active seconds for a day to get a productivity score."""
+    owed = full_day(plan["normal"]) * plan["share"] if plan["parts"] else 0
+    return (owed or full_day([default_hours])) * config.MIN_SCORE_SHARE
+
+def day_figures(rows, start_at, end_at, idle_min, plan=None):
+    """start_at, end_at: the usual hours. plan: what this day owes (schedule.Calendar.plan)."""
+    default_hours = (start_at, end_at)
+    plan = plan or dict(share=1.0, label=None, parts=[default_hours], normal=[default_hours], away=[])
     p = pieces(rows)
     if not p: return None
     first, last, active = p[0][0], p[-1][1], secs(p)
-    gaps = [(a[1], b[0]) for a, b in zip(p, p[1:]) if (b[0] - a[1]).total_seconds() >= idle_min * 60]
-    idle = sum((e - s).total_seconds() for s, e in gaps)
     day = first.date()
-    windows = win.fit(int(start_at.total_seconds() // 60), int(end_at.total_seconds() // 60))
+    midnight = datetime.combine(day, time())
+    away = [(midnight + x, midnight + y) for x, y in plan["away"]]
+    # Time on leave or between split shifts is not a gap.
+    gaps = [g for x, y in zip(p, p[1:]) for g in without(x[1], y[0], away)
+            if (g[1] - g[0]).total_seconds() >= idle_min * 60]
+    idle = sum((e - s).total_seconds() for s, e in gaps)
+    # Unscheduled time without activity, between first and last activity.
+    free = [g for x, y in away for g in without(max(x, first), min(y, last), [(s, e) for s, e, _ in p])
+            if (g[1] - g[0]).total_seconds() >= 60]
+    scheduled = bool(plan["parts"])
+    if scheduled: start_at, end_at = plan["parts"][0][0], plan["parts"][-1][1]
+    windows = breaks_of(plan["parts"] or [default_hours])
     breaks = find_breaks(gaps, windows)
-    allowance = sum(dict(lunch=LUNCH_MIN, tea=TEA_MIN)[k] for k in windows)
-    expected = (datetime.combine(day, time()) + end_at - (datetime.combine(day, time()) + start_at)).total_seconds() - allowance * 60
-    late = (first - (datetime.combine(day, time()) + start_at)).total_seconds() / 60
+    expected = full_day(plan["normal"]) * plan["share"] if scheduled else 0
+    late = (first - (midnight + start_at)).total_seconds() / 60 if scheduled else 0
     by_task = group(p, lambda r: r["task_id"])
+    # A very short day says nothing about productivity.
+    least = min_active(plan, default_hours)
     return dict(pieces=p, gaps=gaps, first=first, last=last, active=active, idle=idle, expected=expected,
         late=round(late) if late > GRACE_MIN else 0,
         attendance=round(100 * active / expected, 1) if expected > 0 else None,
-        productivity=productivity(rows),
+        productivity=productivity(rows) if active >= least else None,
+        min_active=least, scheduled=scheduled, label=plan["label"], free=free,
         focus=round(100 * by_task[0][1] / active, 1),
         efficiency=round(min(100, sum(r.get("typed", 0) for r in rows) / (active / 60) / 50 * 100), 1),
         arrive_min=first.hour * 60 + first.minute, leave_min=last.hour * 60 + last.minute,
         breaks=breaks, windows=windows, after_break=mins(idle - sum(s for _, s in breaks.values())),
-        shift_start=int(start_at.total_seconds() // 60), shift_end=int(end_at.total_seconds() // 60))
+        shift_start=int(start_at.total_seconds() // 60) if scheduled else first.hour * 60 + first.minute,
+        shift_end=int(end_at.total_seconds() // 60) if scheduled else last.hour * 60 + last.minute)
 
 # A partial hour shorter than this is too small to judge or compare.
 COMPARE_MIN = 15
@@ -117,9 +161,9 @@ def hours(f):
     out, h = [], f["first"].replace(minute=0, second=0, microsecond=0)
     while h < f["last"]:
         a, b = max(h, f["first"]), min(h + timedelta(hours=1), f["last"])
-        avail = (b - a).total_seconds()
+        avail = (b - a).total_seconds() - overlap(a, b, f.get("free", []))
         used = sum(max(0, (min(e, b) - max(s, a)).total_seconds()) for s, e, _ in f["pieces"])
-        pct = round(100 * used / avail) if avail else 0
+        pct = min(100, round(100 * used / avail)) if avail > 0 else 0
         out.append(dict(hour=h.hour, active_min=mins(used), available_min=mins(avail), pct=pct,
                         level="part_hour" if avail < COMPARE_MIN * 60 else
                         "peak" if pct >= PEAK else "low" if pct < LOW else "normal"))
@@ -128,7 +172,7 @@ def hours(f):
 
 def day_pct(f):
     """Active share of the time from first to last activity."""
-    span = (f["last"] - f["first"]).total_seconds()
+    span = (f["last"] - f["first"]).total_seconds() - overlap(f["first"], f["last"], f.get("free", []))
     return round(100 * f["active"] / span) if span else None
 
 def hour_name(h): return f"{h % 12 or 12}{'AM' if h < 12 else 'PM'}"
@@ -201,11 +245,13 @@ def build(c, user, day, categories=None):
     month = day.replace(day=1)
     week = day - timedelta(days=day.weekday())
     since = min(month, day - timedelta(days=28))
-    off = q.off_days(c, user, since, day)
+    cal = q.calendar(c, st, since, day)
+    default_hours = (st["start_time"], st["end_time"])
 
     def figures(uid, rows_by_day, d):
-        sh = q.shift(c, uid, d) or st
-        return day_figures(rows_by_day[d], sh["start_time"], sh["end_time"], idle_min)
+        return day_figures(rows_by_day[d], *default_hours, idle_min, cal.plan(uid, d))
+
+    def required(uid, d): return min_active(cal.plan(uid, d), default_hours)
 
     def by_day(uid, start):
         g = defaultdict(list)
@@ -213,10 +259,11 @@ def build(c, user, day, categories=None):
         return g
 
     name = f'{me["first_name"]} {me["last_name"]}'
-    if day in off: return dict(employee=name, date=day, status=off[day])
     rows = by_day(user, since)
     hist = {d: f for d in sorted(rows) if (f := figures(user, rows, d))}
-    if day not in hist: return dict(employee=name, date=day, status="Not enough data")
+    # Work done on a leave, holiday or week off is still reported.
+    if day not in hist:
+        return dict(employee=name, date=day, status=cal.plan(user, day)["label"] or "Not enough data")
     f, past = hist[day], [hist[d] for d in sorted(hist) if d < day][-7:]
     tasks = q.tasks(c)
 
@@ -316,6 +363,11 @@ def build(c, user, day, categories=None):
     main_apps = group([x for x in f["pieces"] if x[2]["task_id"] == main_task], lambda r: app_name(r["details"]))[:3]
     return dict(
         employee=name, date=day, status="ok",
+        recent_days=[dict(date=str(x["first"].date()), active_min=mins(x["active"]), productivity=x["productivity"],
+                          focus=round(x["focus"]), idle_min=x["after_break"], late_min=x["late"])
+                     for x in past + [f]],
+        day_type=f["label"], scheduled=f["scheduled"], min_score_min=mins(f["min_active"]),
+        off_blocks=[dict(start=clock(a), end=clock(b)) for a, b in f["free"]],
         limits=dict(low=LOW, peak=PEAK, idle=IDLE_LIMIT_MIN, brk=BREAK_MIN, lunch=LUNCH_MIN, tea=TEA_MIN, grace=GRACE_MIN),
         break_kinds=list(f["windows"]),
         day_values={x: f[x] for x in ("efficiency", "arrive_min", "leave_min", "shift_start", "shift_end")},
@@ -327,7 +379,7 @@ def build(c, user, day, categories=None):
         key_metrics=dict(metrics, arrival=clock(f["first"]), leaving=clock(f["last"]),
                          expected_min=mins(f["expected"]), idle_after_break_min=after_break),
         progress=dict(week=period(week), month=period(month)),
-        rank=safe(lambda: rankings(c, user, day, week, month)),
+        rank=safe(lambda: rankings(c, user, day, week, month, required)),
         your_day=dict(
             timeline=blocks,
             tasks=[dict(task=tasks.get(i, {}).get("task_title", "No task selected"), project=tasks.get(i, {}).get("project_name"),

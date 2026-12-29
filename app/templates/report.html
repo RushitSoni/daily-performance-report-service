@@ -108,12 +108,12 @@ function progressSection(r){
  const time=(title,x)=>{const n=x.expected_min?Math.round(100*x.worked_min/x.expected_min):0;
   return `<div class="card ${n<100?'warn':''}">${title}<b>${hm(x.worked_min)}</b><div class="meter"><i style="width:${Math.min(n,100)}%"></i></div><span>Of ${hm(x.expected_min)} (${n}%)</span></div>`};
  const count=(title,key)=>`<div class="card ${p.month[key]?'warn':''}">${title}<b>${p.month[key]}</b><span>This Month, ${p.week[key]} This Week</span></div>`;
- const bars=r.month_days.map(d=>`<div class="d" title="${d.date}: ${hm(d.worked_min)} of ${hm(d.expected_min)}${d.late_min?', '+d.late_min+' min late':''}"><div class="col"><i class="${d.worked_min<d.expected_min?'short':''}" style="height:${d.expected_min?Math.min(100,100*d.worked_min/d.expected_min):0}%"></i></div><div class="dot ${d.late_min?'late':''}"></div>${d.date.slice(8)}</div>`).join('');
+ const bars=r.month_days.map(d=>`<div class="d" title="${d.date}: ${hm(d.worked_min)} of ${hm(d.expected_min)}${d.late_min?', '+d.late_min+' min late':''}"><div class="col"><i class="${d.worked_min<d.expected_min?'short':''}" style="height:${d.expected_min?Math.min(100,100*d.worked_min/d.expected_min):100}%"></i></div><div class="dot ${d.late_min?'late':''}"></div>${d.date.slice(8)}</div>`).join('');
  return sec('Progress & Punctuality',`<div class="cards">${time('This Week',p.week)}${time('This Month',p.month)}${count('Late Days','late_days')}${count('Short Days','short_days')}</div>
   <div class="days">${bars}</div><p class="note">Each bar is one recorded day: green met expected hours, amber fell short. A red dot marks a late start.</p><div class="insight"><p data-ai="progress_note"></p></div>`)}
 const ord=n=>n+((n%100>=11&&n%100<=13)?'th':({1:'st',2:'nd',3:'rd'}[n%10]||'th'));
 function rankSection(r){
- const s=r.rank_summary;if(!s)return sec('Your Rank','<p>Unavailable.</p>');
+ const s=r.rank_summary;if(!s)return sec('Your Rank',`<p>${r.key_metrics.productivity.today==null?'No score or rank: less than '+hm(r.min_score_min)+' of active time.':'Unavailable.'}</p>`);
  const low=r.limits.low;
  const card=(title,x,when)=>`<div class="card ${x.score>=s.target?'':x.score<low?'bad':'warn'}">${title}<b>${ord(x.rank)}</b><span>Of ${x.of} Active ${when}</span>
   <div class="meter"><i style="width:${Math.min(x.score,100)}%"></i></div><span>Score ${x.score}% | Group ${x.average}% | Top ${x.highest}%</span></div>`;
@@ -128,9 +128,10 @@ function daySection(r){
  const parts=[];let at=from;
  const add=(type,to)=>{if(to>at){parts.push([type,at,to]);at=to}};
  add('none',first);
- r.your_day.timeline.forEach(g=>{add('work',min(g.start));add('break',Math.min(min(g.start)+g.break_min,min(g.end)));add('idle',min(g.end))});
+ [...r.your_day.timeline,...r.off_blocks.map(o=>({...o,off:true}))].sort((a,b)=>min(a.start)-min(b.start)).forEach(g=>{add('work',min(g.start));if(g.off){add('none',min(g.end));return}
+  add('break',Math.min(min(g.start)+g.break_min,min(g.end)));add('idle',min(g.end))});
  add('work',last);
- const name={work:'Work',break:'Break',idle:'Idle',none:'Not Started'};
+ const name={work:'Work',break:'Break',idle:'Idle',none:'Not Working'};
  const bar=`<div class="bar-day" role="img" aria-label="Day timeline">${parts.map(([t,a,b])=>`<i class="${t}" style="width:${100*(b-a)/span}%" title="${name[t]} ${clock(a)} to ${clock(b)}"></i>`).join('')}</div>
   <div class="axis">${[0,1,2,3,4].map(i=>`<span>${clock(Math.round(from+span*i/4))}</span>`).join('')}</div>
   <div class="legend">${Object.entries(name).map(([t,n])=>`<span><i class="${t}"></i>${n}</span>`).join('')}</div>`;
@@ -209,7 +210,7 @@ function closingSection(r){
   <div class="note-card trend-card"><h3>Trend Summary</h3><p data-ai="trend"></p></div>
   <p class="foot">Generated at ${esc(r.generated_at)}. This is an informational automated report.</p>`)}
 function render(r){
-  $('who').textContent=r.employee;$('meta').textContent=`Date: ${r.date} | Tenant: ${r.tenant}`;
+  $('who').textContent=r.employee;$('meta').textContent=`Date: ${r.date}${r.day_type?' ('+r.day_type+')':''} | Tenant: ${r.tenant}`;
  $('out').innerHTML=sec('Executive Summary','<div data-ai="executive_summary"></div>')
  +metricsSection(r)+progressSection(r)
  +rankSection(r)
@@ -237,7 +238,7 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
    $('msg').textContent='Writing the AI text…';
    let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
    if(t.text)fillAi(t.text);
-   if(group=='alerts')fillAlerts(r,t.alerts);
+   if(group=='alerts'){fillAlerts(r,t.alerts);body.alerts=t.alerts||[]}
    if(t.categories){body.categories=t.categories;document.querySelectorAll('[data-app]').forEach(e=>{const c=t.categories[e.dataset.app];if(c){e.textContent=title(c);e.className='pill '+pill(c)}});
     $('totals').innerHTML=totals(t.category_totals);
     if(t.themes.length)$('themes').textContent='Work Themes: '+t.themes.join(', ')}}

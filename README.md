@@ -4,7 +4,7 @@ One page: pick an employee and a date, then Generate. Code calculates every numb
 
 ## 1. Install (once)
 - Python 3.10 or newer, MariaDB or MySQL, [Ollama](https://ollama.com), Git.
-- `ollama pull qwen3.5:9b` then check the name with `ollama list`.
+- Ollama 0.21.1 or newer, then `ollama pull gemma4:26b` and check the name with `ollama list`.
 
 ## 2. Database
 1. Use your existing database. To load a dump instead, create an empty database and import it: `mysql -u root -p your_db < dump.sql`
@@ -44,7 +44,7 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
     sql/           new tables and read-only user
 
 ## Rules and assumptions
-- Late Start, Idle Outside Breaks and Low Activity alerts follow fixed limits; the model writes their message. The model may add further alerts, with no limit on the count.
+- Late Start, Idle Outside Breaks and Low Activity alerts follow fixed limits; one model call writes their messages and may add further alerts, with no limit on the count. Closing notes receive all alerts.
 - Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit (30 min) from `report_service.report_settings`.
 - Focus = time on the longest task / active time.
 - Idle = gaps between work rows of at least `settings.idle_time` minutes. Each active second is counted once.
@@ -54,7 +54,11 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - A part hour under 15 minutes is not marked peak or low and is not sent to the model.
 - Facts sent to the model share one shape: value, goal, result, history. Break wording is used only when a break was found.
 - Idle outside breaks = all gaps minus the lunch and tea actually found. Extra time over an allowance stays idle.
-- Expected hours = shift length minus the allowances of the breaks that shift has. `user_breaks_daily` is used only by the break tip.
+- Expected hours = scheduled time (shift segments, or company hours) minus the allowances of the breaks it has. `user_breaks_daily` is used only by the break tip.
+- Holidays (not optional ones), week offs and full-day approved leave owe no time. Half days and half-day leave owe half; `specific_time` leave reduces the day by its length. The halves split at the middle of the scheduled time.
+- Work done on a day that owes no time is shown, with no late, short-hours or early-leave judgement.
+- Time between split shifts, and on part-day leave, is not idle.
+- No productivity score or rank below `MIN_SCORE_SHARE` (default 0.25) of the day's required time.
 - Break tip: the 28 days before the report date; at least 5 days needed.
 - Week, month and rank count only days that have activity.
 - Review the starter app categories; browsers are marked Work.
