@@ -53,7 +53,6 @@ def test_missed_goals_and_wrong_causes_are_removed():
     facts = dict(day_result=dict(measures=[dict(name="Efficiency", result="goal missed: 21.2% short")]))
     assert trimmed(["Focus was high.", "Efficiency is at a low level."], facts, "strengths") == ["Focus was high."]
     assert trimmed("The shift was missed. Work began late.", facts, "improve") == "Work began late."
-    assert trimmed("The rank is middling. Lateness lowered the score.", facts, "rank_note") == "The rank is middling."
 
 def test_each_section_sees_only_its_own_facts(monkeypatch):
     from app.llm import client

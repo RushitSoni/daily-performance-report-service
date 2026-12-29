@@ -26,13 +26,17 @@ def activity(c, user, start, end):
 def member(c, user):
     return _all(c, "SELECT id, first_name, last_name, department_id FROM members WHERE id=:u", u=user)[0]
 
+def department(c, dept):
+    r = _all(c, "SELECT name FROM departments WHERE id=:d", d=dept)
+    return r[0]["name"] if r else None
+
 #renames appuserId to user_id
 #Only include activity records whose appuserId exists in the list of member IDs.
 #Rank among everyone
 def activity_all(c, start, end):
     """Activity of every member between two dates."""
     return _all(c, """
-      SELECT appuserId AS user_id, date, time, seconds, endTime, ActivityDetails AS details,
+      SELECT appuserId AS user_id, date, time, seconds, endTime, task_id, ActivityDetails AS details,
              COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs
       FROM store_activity_level
       WHERE date BETWEEN :s AND :e AND time IS NOT NULL
@@ -87,10 +91,3 @@ def dates(c, user):
     return [r["date"] for r in _all(c, """SELECT DISTINCT date FROM store_activity_level
       WHERE appuserId=:u AND date IS NOT NULL ORDER BY date DESC LIMIT 365""", u=user)]
 
-#Fetch application categories
-def categories(c):
-    return {r["app_name"].lower(): r["category"] for r in _all(c, "SELECT app_name, category FROM report_service.app_categories")}
-
-#Fetch the idle alert threshold
-def idle_limit(c):
-    return _all(c, "SELECT idle_alert_minutes AS m FROM report_service.report_settings LIMIT 1")[0]["m"]

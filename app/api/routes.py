@@ -9,9 +9,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app import config
 from app.data import queries as q
 from app.metrics import breaks as br
-from app.facts.builder import (alerts_input, closing_input, hours_input, classify, day_facts, idle_pattern, metric_rows, overview_facts,
+from app.facts.builder import (alerts_input, closing_input, hours_input, day_facts, idle_pattern, metric_rows, overview_facts,
                                 rank_summary)
-from app.llm import client as llm, usage
+from app.llm import client as llm, scores, usage
 from app.metrics.report import build
 from app.validate.schema import BreakTips, Day, Hours, Overview, Sections
 
@@ -26,7 +26,6 @@ class Seen(BaseModel):
 class Ask(BaseModel):
     employee_id: int
     date: date
-    categories: dict[str, str] = {}  # the model's choices from the "apps" request
     alerts: list[Seen] = []  # the extra alerts from the "alerts" request
 
 def db(fn):
@@ -36,24 +35,25 @@ def db(fn):
         with _engine.connect() as c: return fn(c)
     except SQLAlchemyError:
         logging.exception("database error")
-        raise HTTPException(503, "Database error. Check DB_URL, the server and sql/report_service.sql.")
+        raise HTTPException(503, "Database error. Check DB_URL and the database server.")
 
-def figures(a: Ask):
+def figures(a: Ask, ask_model=False):
     def run(c):
         q.member(c, a.employee_id)
-        r = build(c, a.employee_id, a.date, q.categories(c))
+        r = build(c, a.employee_id, a.date)
         r["tenant"] = config.TENANT
         if r["status"] == "ok":
-            # Applies only to apps the database leaves unclassified, so tables and text agree.
-            top = r["top_activities"]
-            _, top["categories"] = classify(top["apps"], a.categories)
-            r["rank_summary"] = rank_summary(r, config.TARGETS["productivity"])
-            r["metric_rows"] = metric_rows(r, config.TARGETS)
             r["generated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             r["idle"]["pattern"] = idle_pattern(r["idle"]["blocks"])
         return r
-    try: return db(run)
+    try: r = db(run)
     except IndexError: raise HTTPException(404, "Employee not found.")
+    if r["status"] == "ok":  # outside db(): the model call must not hold a connection
+        scores.apply(r, scores.get((a.employee_id, a.date), r, ask_model))
+        r.pop("score_facts")
+        r["rank_summary"] = rank_summary(r, config.WORK_TARGET)
+        r["metric_rows"] = metric_rows(r, config.TARGETS)
+    return r
 
 @router.get("/")
 def page(): return FileResponse(Path(__file__).parents[1] / "templates" / "report.html")
@@ -66,7 +66,12 @@ def dates(user: int): return db(lambda c: q.dates(c, user))
 
 @router.post("/reports")
 def reports(a: Ask):
-    with usage.track("figures", (a.employee_id, a.date)): return figures(a)
+    with usage.track("figures", (a.employee_id, a.date)): return figures(a)  # no model call, so it shows at once
+
+@router.post("/reports/scores")
+def report_scores(a: Ask):
+    """The same figures with productivity, focus and efficiency scored by the model."""
+    with usage.track("scores", (a.employee_id, a.date)): return figures(a, ask_model=True)
 
 @router.post("/reports/text/{group}")
 def text(group: str, a: Ask):
@@ -78,11 +83,8 @@ def ai_text(group: str, a: Ask):
     r = figures(a)
     if r["status"] != "ok": return {"text": {}}
     if group == "apps":
-        apps = r["top_activities"]["apps"]
-        unknown = [x["app"] for x in apps if x["category"] == "Unclassified"]
-        extra = llm.insights(r["your_day"]["window_titles"], unknown)
-        chosen, totals = classify(apps, extra["categories"] if extra else {})
-        return {"themes": extra["themes"] if extra else [], "categories": chosen, "category_totals": totals}
+        extra = llm.insights(r["your_day"]["window_titles"])
+        return {"themes": extra["themes"] if extra else []}
     if group == "break":
         tips = r["break_tips"]
         if not tips or not tips["slots"]: return {"text": {}}

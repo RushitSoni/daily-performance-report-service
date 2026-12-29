@@ -11,12 +11,11 @@ def test_compared_uses_time_for_a_tiny_base():
 
 def test_false_claims_are_rejected():
     facts = dict(lateness=dict(recorded_days_late_in_a_row=15), hourly_activity=dict(breaks_explain_low_hours=False),
-                 today_position="last", open_tasks=dict(count=0))
+                 open_tasks=dict(count=0))
     for text in ("This is 1h 31m late and matches the usual figure of 2h 42m.",
                  "Active time was 2h 11m, which is higher than 6h 12m.",
                  "This is the 7th day in a row.",
                  "A break explains the low activity from 6PM to 9PM.",
-                 "A high position does not mean good performance.",
                  "There are no open tasks."):
         assert false_claim(text, facts), text
 

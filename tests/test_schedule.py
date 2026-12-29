@@ -41,5 +41,5 @@ def test_split_shift_break_is_not_idle():
 
 def test_tiny_day_has_no_score():
     plan = Calendar(SETTINGS).plan(1, MON)
-    assert day(plan, minutes=8)["productivity"] is None
-    assert day(plan, minutes=180)["productivity"] is not None
+    assert day(plan, minutes=8)["scorable"] is False
+    assert day(plan, minutes=180)["scorable"] is True

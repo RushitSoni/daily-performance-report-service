@@ -5,7 +5,6 @@ from app.validate.numbers import keep_good, wrong_numbers
 
 class Insights(BaseModel):
     themes: list[str]
-    categories: dict[str, str]
 
 class Overview(BaseModel):
     executive_summary: list[str]
@@ -121,10 +120,10 @@ def required_fields(model, facts: dict) -> set:
         if not facts["open_tasks"]["count"]: need -= {"tasks_note"}
     return need
 
+NOT_IN_SCORE = re.compile(r"\bproductiv\w*|\befficien\w*|\bfocus\w*|\bkeyboard\b|\bmouse\b", re.I)
 MISSED_DAY = re.compile(r"\b(shift|work ?day|day) was (\w+ )?missed\b|\bmissed (the|a|his|her|their) (\w+ )?(shift|work ?day)\b|"
                         r"\babsen(t|ce)\b", re.I)
 NOT_A_STRENGTH = re.compile(r"\b(falling short|fell short|short of|below|missed|missing|too low|is low|currently low)\b", re.I)
-NOT_IN_SCORE = re.compile(r"\blate(ness)?\b|\barriv\w*|\battendance\b|\bactive time\b", re.I)
 
 # History only reaches back about a month, so these claims must say so.
 NO_HISTORY = re.compile(r"\b(only|first|single) recorded day\b|\bfirst day of\b|\bno (earlier|previous|past|prior) "
@@ -136,7 +135,7 @@ def field_claim(field, text: str, facts: dict):
         return "say this is only within the last 28 days"
     if MISSED_DAY.search(text): return "the person worked that day, arriving late is not missing the shift"
     if field in ("rank_headline", "rank_note") and NOT_IN_SCORE.search(text):
-        return "the rank score does not depend on arrival, lateness, attendance or active time"
+        return "the rank score uses only attendance, punctuality and idle time outside breaks"
     if field == "strengths":
         missed = [m["name"] for m in facts.get("day_result", {}).get("measures", [])
                   if str(m.get("result", "")).startswith("goal missed")]

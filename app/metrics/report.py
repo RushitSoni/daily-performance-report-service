@@ -49,23 +49,28 @@ def group(p, key):
     for s, e, r in p: g[key(r)] += (e - s).total_seconds()
     return sorted(g.items(), key=lambda x: -x[1])
 
-def productivity(rows):
-    """The procedures' formula. None when the day has no work rows."""
-    p = pieces(rows)
-    if not p: return None
-    span_min = max(1, int((p[-1][1] - p[0][0]).total_seconds() // 60))
-    return min(100, round(sum(r["inputs"] for r in rows) / span_min / 50 * 100))
+def work_score(f):
+    """0 to 100 for one day, from WORK_WEIGHTS. None when the day owes no time.
+    A part with no value shares its weight among the others."""
+    if not f["scheduled"] or f["attendance"] is None: return None
+    spare = (config.IDLE_ZERO_MIN - f["after_break"]) / (config.IDLE_ZERO_MIN - config.IDLE_FULL_MIN)
+    parts = dict(attendance=min(100, f["attendance"]),
+                 punctuality=max(0, 100 * (1 - f["late"] / config.LATE_ZERO_MIN)),
+                 idle_control=100 * min(1, max(0, spare)))
+    used = {k: w for k, w in config.WORK_WEIGHTS.items() if parts.get(k) is not None}
+    return round(sum(parts[k] * w for k, w in used.items()) / sum(used.values()), 1)
 
-def rankings(c, user, day, week, month, required):
+def rankings(c, user, day, week, month, figures):
     """Position among everyone active in the period: that day, that week so far, or that month so far."""
-    rows = defaultdict(list)
-    for r in q.activity_all(c, min(week, month), day): rows[(r["user_id"], r["date"])].append(r)
+    rows = defaultdict(lambda: defaultdict(list))
+    for r in q.activity_all(c, min(week, month), day): rows[r["user_id"]][r["date"]].append(r)
+    scored = {(u, d): v for u, days in rows.items() for d in days
+              if (f := figures(u, days, d)) and (v := work_score(f)) is not None}
     out = {}
     for period, start in (("today", day), ("week", week), ("month", month)):
         daily = defaultdict(list)
-        for (uid, d), items in rows.items():
-            if d >= start and secs(pieces(items)) >= required(uid, d) and (v := productivity(items)) is not None:
-                daily[uid].append(v)
+        for (uid, d), v in scored.items():
+            if d >= start: daily[uid].append(v)
         score = {u: round(sum(v) / len(v), 1) for u, v in daily.items()}
         if user not in score: return None
         out[period] = dict(rank=1 + sum(v > score[user] for v in score.values()), of=len(score), score=score[user],
@@ -145,10 +150,9 @@ def day_figures(rows, start_at, end_at, idle_min, plan=None):
     return dict(pieces=p, gaps=gaps, first=first, last=last, active=active, idle=idle, expected=expected,
         late=round(late) if late > GRACE_MIN else 0,
         attendance=round(100 * active / expected, 1) if expected > 0 else None,
-        productivity=productivity(rows) if active >= least else None,
+        productivity=None, scorable=active >= least,
         min_active=least, scheduled=scheduled, label=plan["label"], free=free,
-        focus=round(100 * by_task[0][1] / active, 1),
-        efficiency=round(min(100, sum(r.get("typed", 0) for r in rows) / (active / 60) / 50 * 100), 1),
+        focus=None, efficiency=None,
         arrive_min=first.hour * 60 + first.minute, leave_min=last.hour * 60 + last.minute,
         breaks=breaks, windows=windows, after_break=mins(idle - sum(s for _, s in breaks.values())),
         shift_start=int(start_at.total_seconds() // 60) if scheduled else first.hour * 60 + first.minute,
@@ -241,7 +245,7 @@ def build(c, user, day, categories=None):
     BREAK_MIN = LUNCH_MIN + TEA_MIN
     GRACE_MIN = st["grace_time"] if st["grace_time"] is not None else 1
     LOW, PEAK = st["activity_threshold_low"] or 30, st["activity_threshold_high"] or 60
-    IDLE_LIMIT_MIN = q.idle_limit(c)
+    IDLE_LIMIT_MIN = config.IDLE_ALERT_MIN
     month = day.replace(day=1)
     week = day - timedelta(days=day.weekday())
     since = min(month, day - timedelta(days=28))
@@ -250,8 +254,6 @@ def build(c, user, day, categories=None):
 
     def figures(uid, rows_by_day, d):
         return day_figures(rows_by_day[d], *default_hours, idle_min, cal.plan(uid, d))
-
-    def required(uid, d): return min_active(cal.plan(uid, d), default_hours)
 
     def by_day(uid, start):
         g = defaultdict(list)
@@ -339,12 +341,6 @@ def build(c, user, day, categories=None):
     if early(f) >= EARLY_MIN:
         alert("early_leave", early(f) >= 120, value=hm(early(f)), limit=hm(EARLY_MIN),
               this_week=sum(early(x) >= EARLY_MIN for x in this_week))
-    for key in ("productivity", "efficiency"):
-        target = config.TARGETS[key]
-        under = lambda x: x[key] is not None and x[key] < target
-        if under(f):
-            alert(f"low_{key}", f[key] < LOW, value=f"{f[key]}%", limit=f"{target:g}%",
-                  this_week=sum(map(under, this_week)))
     overdue = sum((t["days_left"] or 0) < 0 for t in upcoming)
     undated = sum(t["days_left"] is None for t in upcoming)
     if overdue: alert("overdue_tasks", True, value=str(overdue), limit="0")
@@ -361,10 +357,13 @@ def build(c, user, day, categories=None):
         streak += 1
     main_task = group(f["pieces"], lambda r: r["task_id"])[0][0]
     main_apps = group([x for x in f["pieces"] if x[2]["task_id"] == main_task], lambda r: app_name(r["details"]))[:3]
+    from app.llm import scores  # imported here: scores uses the helpers above
+    dept = safe(lambda: q.department(c, me["department_id"]))
     return dict(
+        rank=safe(lambda: rankings(c, user, day, week, month, figures)),
+        score_facts=scores.facts(f, tasks, dept), scorable=f["scorable"],
         employee=name, date=day, status="ok",
-        recent_days=[dict(date=str(x["first"].date()), active_min=mins(x["active"]), productivity=x["productivity"],
-                          focus=round(x["focus"]), idle_min=x["after_break"], late_min=x["late"])
+        recent_days=[dict(date=str(x["first"].date()), active_min=mins(x["active"]), idle_min=x["after_break"], late_min=x["late"])
                      for x in past + [f]],
         day_type=f["label"], scheduled=f["scheduled"], min_score_min=mins(f["min_active"]),
         off_blocks=[dict(start=clock(a), end=clock(b)) for a, b in f["free"]],
@@ -379,7 +378,6 @@ def build(c, user, day, categories=None):
         key_metrics=dict(metrics, arrival=clock(f["first"]), leaving=clock(f["last"]),
                          expected_min=mins(f["expected"]), idle_after_break_min=after_break),
         progress=dict(week=period(week), month=period(month)),
-        rank=safe(lambda: rankings(c, user, day, week, month, required)),
         your_day=dict(
             timeline=blocks,
             tasks=[dict(task=tasks.get(i, {}).get("task_title", "No task selected"), project=tasks.get(i, {}).get("project_name"),

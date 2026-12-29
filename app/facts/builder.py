@@ -172,13 +172,13 @@ def attendance_times(r):
                 left_before_planned_end_by=hm(early) if early > 0 else None,
                 earlier_history=None if r["trend"]["days_in_average"] else "no recorded day in the last 28 days")
 
-def rank_facts(r, targets):
+def rank_facts(r):
     if not r["rank"]: return None
     one = lambda x: dict(position=x["rank"], people_ranked=x["of"], score=x["score"],
                          group_average_score=x["average"], top_score_in_group=x["highest"])
     return dict({p: one(x) for p, x in r["rank"].items()},
-                target_score=targets["productivity"], low_score_limit=r["limits"]["low"],
-                score_measures="keyboard and mouse activity between first and last activity, not hours or arrival")
+                target_score=config.WORK_TARGET, low_score_limit=r["limits"]["low"],
+                score_measures="Work Score: 50% attendance, 30% punctuality, 20% idle control outside breaks")
 
 def overview_facts(r, targets):
     """Facts for the executive summary, key metrics, progress and rank."""
@@ -203,7 +203,7 @@ def overview_facts(r, targets):
         "recorded_days_this_month": len(r["month_days"]),
         "today_position": None if not r["rank"] else
             "last" if r["rank"]["today"]["rank"] == r["rank"]["today"]["of"] > 1 else "not last",
-        "rank": rank_facts(r, targets),
+        "rank": rank_facts(r),
     }
 
 def longest_stretch(r):
@@ -319,9 +319,7 @@ def trend_facts(r):
     return out
 
 def day_row(d):
-    pct = lambda v: None if v is None else f"{v}%"
-    return dict(date=d["date"], active=hm(d["active_min"]), productivity=pct(d["productivity"]),
-                focus=pct(d["focus"]), idle_outside_breaks=hm(d["idle_min"]),
+    return dict(date=d["date"], active=hm(d["active_min"]), idle_outside_breaks=hm(d["idle_min"]),
                 late=hm(d["late_min"]) if d["late_min"] else "on time")
 
 def patterns(recent, limits):
@@ -334,22 +332,18 @@ def patterns(recent, limits):
             n = 1
             while n < len(v) and moved(v[-n - 1], v[-n]): n += 1
             if n >= 3: return f"{word} for {n} days in a row"
-    target = config.TARGETS["productivity"]
-    scored = [d for d in recent if d["productivity"] is not None]
     return dict(days_counted=len(recent),
                 late_days=sum(bool(d["late_min"]) for d in recent),
                 days_over_idle_limit=sum(d["idle_min"] > limits["idle"] for d in recent),
-                days_scored=len(scored),
-                days_below_productivity_target=sum(d["productivity"] < target for d in scored),
-                active_time=run("active_min"), productivity=run("productivity"), focus=run("focus"),
-                idle_outside_breaks=run("idle_min"))
+                active_time=run("active_min"), idle_outside_breaks=run("idle_min"))
 
 # A strength needs to be well above the target, not only to meet it.
-STANDOUT = dict(productivity=80, efficiency=80, attendance=110)
+STANDOUT = dict(productivity=80, focus=80, efficiency=80, attendance=110)
 
 def standouts(r):
     k = r["key_metrics"]
-    values = dict(productivity=k["productivity"]["today"], efficiency=r["day_values"]["efficiency"],
+    values = dict(productivity=k["productivity"]["today"], focus=k["focus"]["today"],
+                  efficiency=r["day_values"]["efficiency"],
                   attendance=k["attendance"]["today"])
     return [f"{n.title()} {v}%" for n, v in values.items() if v is not None and v >= STANDOUT[n]]
 

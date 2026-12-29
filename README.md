@@ -21,7 +21,7 @@ Open http://127.0.0.1:8000 . Without Ollama the figures still show, without the 
 
 ## 4. Check it
 - `pip install pytest && python -m pytest -q`
-- Pick user 304, 2026-07-07: active 8h 43m, arrival 09:48, late 78 min, productivity 46%.
+- Pick user 304, 2026-07-07: active 8h 43m, arrival 09:48, late 78 min.
 - Time 10 reports and adjust `LLM_TIMEOUT` in `.env`.
 
 ## 5. GitHub
@@ -41,12 +41,13 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
     app/data       all SQL             app/validate   output schema
     app/metrics    calculations                                  
     app/facts      facts for the model app/templates  report page
-    sql/           new tables and read-only user
+    sql/           optional read-only user
 
 ## Rules and assumptions
 - Late Start, Idle Outside Breaks and Low Activity alerts follow fixed limits; one model call writes their messages and may add further alerts, with no limit on the count. Closing notes receive all alerts.
-- Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit (30 min) from `report_service.report_settings`.
-- Focus = time on the longest task / active time.
+- Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit from `IDLE_ALERT_MIN` in `.env` (30).
+- Productivity, focus and efficiency are scored by the model (90/75/60/40/20) from the rules in `app/llm/scores.py`. A score is kept until the server restarts. No past average for them, because scores are not stored.
+- Rank is by Work Score: 50% attendance, 30% punctuality, 20% idle control (weights in `app/config.py`). Days that owe no time are left out; week and month average the daily scores.
 - Idle = gaps between work rows of at least `settings.idle_time` minutes. Each active second is counted once.
 - General windows are lunch 12:00-16:00 and tea 16:00-19:00, cut to the shift. A shift has a break only if it covers at least 1 hour of that window (see `app/metrics/windows.py`).
 - Lunch = longest gap of 20+ minutes starting in the lunch window, counted up to the lunch allowance (45 min).
@@ -58,10 +59,10 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - Holidays (not optional ones), week offs and full-day approved leave owe no time. Half days and half-day leave owe half; `specific_time` leave reduces the day by its length. The halves split at the middle of the scheduled time.
 - Work done on a day that owes no time is shown, with no late, short-hours or early-leave judgement.
 - Time between split shifts, and on part-day leave, is not idle.
-- No productivity score or rank below `MIN_SCORE_SHARE` (default 0.25) of the day's required time.
+- No scores below `MIN_SCORE_SHARE` (default 0.25) of the day's required time.
 - Break tip: the 28 days before the report date; at least 5 days needed.
 - Week, month and rank count only days that have activity.
-- Review the starter app categories; browsers are marked Work.
+- The scoring call marks each app Work or Non-work. No extra tables or databases are needed.
 
 ## Before others use it
 No login yet: keep it on 127.0.0.1. Add access control and limit database grants first.
