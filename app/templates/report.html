@@ -138,12 +138,20 @@ function daySection(r){
   <div class="legend">${Object.entries(name).map(([t,n])=>`<span><i class="${t}"></i>${n}</span>`).join('')}</div>`;
  const rows=r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(title(t.priority)),esc(title(t.status)),day(t.due),hm(t.min)]);
  return sec('Your Day',bar+table(['Project','Task','Priority','Status','Due','Time'],rows)+'<p id="themes"></p>'+aiBox('day_headline','day_note'))}
+function workSection(r){
+ const s=r.work_split,share=m=>s.total_min?Math.round(1000*m/s.total_min)/10+'% of total':'';
+ const card=(t,v,sub,cls='')=>`<div class="card ${cls}">${t}<b>${v}</b><span>${sub}</span></div>`;
+ const wait=r.sorting?'Sorting…':'—';
+ return sec('Total, Productive and Non-Productive Time',`<div class="cards">${card('Total Worked',hm(s?s.total_min:r.key_metrics.active.today),'Active Time, Idle Removed')}${card('Productive',s?hm(s.work_min):wait,s?share(s.work_min):'Work')}${card('Non-Productive',s?hm(s.non_min):wait,s?share(s.non_min):'Non-work',s&&s.non_min?'warn':'')}</div>`
+  +(s?`<p class="note">${hm(s.work_min)} + ${hm(s.non_min)} = ${hm(s.total_min)}. AI labels each activity; code adds the time.</p>`:r.sorting?'':'<p class="note">The split is unavailable. Check that Ollama is running, then generate again.</p>')
+  +(s&&s.remarks.length?`<p><b>Unclear, Counted As Work: ${hm(s.unclear_min)}</b></p>`+table(['Activity','Time','Remark'],s.remarks.map(x=>[esc(x.title),x.time,esc(x.remark)])):''))}
 function activitiesSection(r){
  const t=r.top_activities;
   const share=n=>`<div class="share"><u><i style="width:${n}%"></i></u>${n||'<1'}%</div>`;
- const rows=t.apps.map(a=>[esc(a.app),`<span class="pill ${pill(a.category)}" data-app="${esc(a.app)}">${esc(r.sorting?'Sorting…':title(a.category))}</span>`,hm(a.min),share(a.share),hm(a.avg_min)]);
+ const cat=a=>r.sorting?'<span class="pill">Sorting…</span>':a.category=='Mixed'?`<span class="pill cwork">Work ${hm(a.work_min)}</span> <span class="pill cnon">Non-work ${hm(a.non_min)}</span>`:`<span class="pill ${pill(a.category)}">${esc(title(a.category))}</span>`;
+ const rows=t.apps.map(a=>[esc(a.app),cat(a),hm(a.min),share(a.share),hm(a.avg_min)]);
  return sec('Top Activities',table(['App','Category','Time','Share',past(r)],rows)
-  +`<p id="totals">${totals(t.categories)}</p>`+aiBox('activities_headline','activities_note'))}
+  +(r.work_split?`<p id="totals">${totals(t.categories)}</p>`:'')+aiBox('activities_headline','activities_note'))}
 const pill=c=>({Work:'cwork','Non-work':'cnon'})[c]||'';
 const totals=c=>[['Work','Work','cwork'],['Non-Work','Non-work','cnon'],['Unclassified','Unclassified','']]
  .filter(([,k])=>k!='Unclassified'||c[k]).map(([n,k,cls])=>`<span class="pill ${cls}">${n}: ${c[k]?hm(c[k]):'0m'}</span>`).join(' ');
@@ -162,7 +170,7 @@ function idleSection(r){
  return sec('Idle Time Analysis',`<p data-ai="idle_summary"></p>
   <div class="cards five">${card('Total Idle',hm(d.total_min),'Breaks Included')}${card('Outside Breaks',hm(d.after_break_min),taken?hm(taken)+' Of Breaks Removed':'No Break Found')}${card('Intervals',d.intervals,'Gaps Found')}${card('Longest',long?hm(long.min):'0m',long?long.start+' to '+long.end:'No Gaps')}${card('Pattern',d.pattern,'Outside Breaks')}</div>`
   +(d.blocks.length?`<p><b>All Blocks By Length</b></p>${buckets}<p><b>Longest Blocks</b></p>`+table(['Start (IST)','End (IST)','Duration','Type','Visual'],d.top_3.map(b=>[b.start,b.end,hm(b.min),type(b),`<i class="blk ${b.min>15&&!b.kind?'long':''}"></i>`])):'')
-  +aiBox('idle_headline','idle_note'))}
+  /* UNPLUGGED (idle explanation): +aiBox('idle_headline','idle_note') */)}
 function hoursSection(r){
  const s=r.hour_summary;
  const kind=h=>h.best?['best','Best']:h.level=='low'?['low','Low']:h.brk?['brk',title(h.brk)]:['normal',title(h.level)];
@@ -210,24 +218,28 @@ function alertsSection(r){
  return `<section><div class="head"><h2>Alerts</h2><span class="pill" id="alert-count">${r.alerts.length} Total</span></div>${fixed}<div id="extra-alerts"></div></section>`}
 function closingSection(r){
  const card=(cls,name,key)=>`<div class="note-card ${cls}"><h3>${name}</h3><ul data-ai="${key}"></ul></div>`;
- return sec('Closing Notes',`<div class="closing">${card('good-card','Strengths Today','strengths')}${card('improve-card','Needs Improvement','improve')}${card('action-card','Recommended Actions','action')}</div>
-  <div class="note-card trend-card"><h3>Trend Summary</h3><p data-ai="trend"></p></div>
-  <p class="foot">Generated at ${esc(r.generated_at)}. This is an informational automated report.</p>`)}
+ return sec('AI Insights',`<div class="closing">${card('good-card','Strength of the Day','strengths')}${card('improve-card','Needs Improvement','improve')}${card('action-card','Recommended Action','action')}</div>`)}
+function trendSection(r){
+ return sec('Trend Summary',`<p data-ai="trend"></p><p class="foot">Generated at ${esc(r.generated_at)}. This is an informational automated report.</p>`)}
 function render(r){
   $('who').textContent=r.employee;$('meta').textContent=`Date: ${r.date}${r.day_type?' ('+r.day_type+')':''} | Tenant: ${r.tenant}`;
  $('out').innerHTML=sec('Executive Summary','<div data-ai="executive_summary"></div>')
- +metricsSection(r)+progressSection(r)
-  +rankSection(r)
- 
- +daySection(r)
+ +metricsSection(r)
+ +workSection(r)
  +activitiesSection(r)
- +aiSection(r)
  +idleSection(r)
  +hoursSection(r)
+ +alertsSection(r)
+ +closingSection(r)
+ +trendSection(r)
+ /* UNPLUGGED sections. To restore one, move its line up into the list above.
+ +progressSection(r)
+ +rankSection(r)
+ +daySection(r)
+ +aiSection(r)
  +breakSection(r)
  +tasksSection(r)
- +alertsSection(r)
- +closingSection(r)}
+ */}
 async function loadDates(){$('day').innerHTML=(await api(`/employees/${$('emp').value}/dates`)).map(d=>`<option>${d}</option>`).join('')}
 const fail=e=>$('msg').textContent=e.message;
 const clear=()=>{$('who').textContent='Select An Employee';$('meta').textContent='';$('out').innerHTML='';$('msg').textContent='';$('pdf').hidden=true};
@@ -243,7 +255,8 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
   $('msg').textContent='Scoring the day…';
   try{r=await api('/reports/scores',body)}catch(e){r.scoring=false;r.sorting=false}
   render(r);waitAi();
-  for(const group of ['apps','overview','day','break','alerts','closing']){
+  // UNPLUGGED: 'apps' (Work Themes in Your Day) and 'break' (Break Tip). Add them back here to restore.
+  for(const group of ['overview','day','alerts','closing']){
    $('msg').textContent='Writing the AI text…';
    let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
    if(t.text)fillAi(t.text);

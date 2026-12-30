@@ -63,4 +63,5 @@ def test_each_section_sees_only_its_own_facts(monkeypatch):
         return dict.fromkeys(model.model_fields, "Fine.")
     monkeypatch.setattr(client, "ask", fake)
     client.write(Day, dict(ai_use=dict(total="0m"), idle=dict(total="0m"), apps=[1], apps_used=1))
-    assert seen["apps_headline"] == {"ai_use"} and "ai_use" not in seen["activities_headline"]
+    # UNPLUGGED (AI Tool Usage): assert seen["apps_headline"] == {"ai_use"}
+    assert "ai_use" not in seen["activities_headline"]

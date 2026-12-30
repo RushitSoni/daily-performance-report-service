@@ -302,9 +302,11 @@ def build(c, user, day, categories=None):
         blocks.append(dict(start=clock(a), end=clock(b), min=mins(length), kind=kind,
                            break_min=mins(used), idle_min=mins(length - used)))
     recent_days = day - timedelta(days=br.DAYS)
-    tips = safe(lambda: br.suggest(
-        [hist[d] for d in sorted(hist) if recent_days <= d < day], hours, dict(lunch=LUNCH_MIN, tea=TEA_MIN),
-        q.logged_breaks(c, user, recent_days, day - timedelta(days=1)), f["windows"]))
+    # UNPLUGGED (Break Tip). To restore, uncomment the lines below and delete "tips = None".
+    # tips = safe(lambda: br.suggest(
+    #     [hist[d] for d in sorted(hist) if recent_days <= d < day], hours, dict(lunch=LUNCH_MIN, tea=TEA_MIN),
+    #     q.logged_breaks(c, user, recent_days, day - timedelta(days=1)), f["windows"]))
+    tips = None
 
     upcoming = []
     for t in safe(lambda: q.open_tasks(c, user)) or []:
@@ -358,10 +360,13 @@ def build(c, user, day, categories=None):
         streak += 1
     main_task = group(f["pieces"], lambda r: r["task_id"])[0][0]
     main_apps = group([x for x in f["pieces"] if x[2]["task_id"] == main_task], lambda r: app_name(r["details"]))[:3]
-    from app.llm import scores  # imported here: scores uses the helpers above
+    from app.llm import scores, worksplit  # imported here: both use the helpers above
     dept = safe(lambda: q.department(c, me["department_id"]))
     return dict(
-        rank=safe(lambda: rankings(c, user, day, week, month, figures)),
+        # UNPLUGGED (Your Rank). To restore, uncomment the next line and delete "rank=None".
+        # rank=safe(lambda: rankings(c, user, day, week, month, figures)),
+        rank=None,
+        activity_entries=worksplit.entries(f["pieces"], tasks, dept),
         score_facts=scores.facts(f, tasks, dept), scorable=f["scorable"],
         employee=name, date=day, status="ok",
         recent_days=[dict(date=str(x["first"].date()), active_min=mins(x["active"]), idle_min=x["after_break"], late_min=x["late"])

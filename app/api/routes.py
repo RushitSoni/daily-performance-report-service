@@ -11,7 +11,7 @@ from app.data import queries as q
 from app.metrics import breaks as br
 from app.facts.builder import (alerts_input, closing_input, hours_input, day_facts, idle_pattern, metric_rows, overview_facts,
                                 rank_summary)
-from app.llm import client as llm, scores, usage
+from app.llm import client as llm, scores, usage, worksplit
 from app.metrics.report import build
 from app.validate.schema import BreakTips, Day, Hours, Overview, Sections
 
@@ -51,6 +51,8 @@ def figures(a: Ask, ask_model=False):
     if r["status"] == "ok":  # outside db(): the model call must not hold a connection
         scores.apply(r, scores.get((a.employee_id, a.date), r, ask_model))
         r.pop("score_facts")
+        items = r.pop("activity_entries")
+        worksplit.apply(r, worksplit.get(items, ask_model))
         r["rank_summary"] = rank_summary(r, config.WORK_TARGET)
         r["metric_rows"] = metric_rows(r, config.TARGETS)
     return r

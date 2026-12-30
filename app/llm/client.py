@@ -80,7 +80,9 @@ many were used."""
 
 AI_USE = """apps_headline and apps_note: AI tool use only. When the total is 0m, say only that no AI tool was detected."""
 
-IDLE = """idle_summary, idle_headline and idle_note: idle time only: how much, when it fell and what that suggests."""
+# UNPLUGGED (idle explanation box). The old prompt:
+# IDLE = """idle_summary, idle_headline and idle_note: idle time only: how much, when it fell and what that suggests."""
+IDLE = """idle_summary: one sentence with the total idle time and the time outside breaks. Facts only, no explanation."""
 
 HOURS = """hours_headline and hours_note: the hourly activity only, meaning the best and low hours and the day
 average. Say a break explains a dip only if breaks_explain_low_hours is true."""
@@ -172,16 +174,22 @@ PARTS = {
         (("executive_summary",), TIMES + ("name", "date", "active", "expected_active", "breaks_taken", "main_task",
                                           "main_apps", "window_titles", "measures", "measure_counts"), SUMMARY),
         (("metrics_headline", "metrics_note"), TIMES + ("measures", "measure_counts"), METRICS),
-        (("progress_note",), ("week", "month", "recorded_days_this_month", "lateness", "earlier_history"), PROGRESS),
-        (("rank_headline", "rank_note"), ("rank", "today_position"), RANK)],
+        # UNPLUGGED (Progress & Punctuality, Your Rank)
+        # (("progress_note",), ("week", "month", "recorded_days_this_month", "lateness", "earlier_history"), PROGRESS),
+        # (("rank_headline", "rank_note"), ("rank", "today_position"), RANK),
+    ],
     Day: [
-        (("day_headline", "day_note"), TIMES + ("name", "longest_work_stretch", "breaks_taken"), DAY),
+        # UNPLUGGED (Your Day)
+        # (("day_headline", "day_note"), TIMES + ("name", "longest_work_stretch", "breaks_taken"), DAY),
         (("activities_headline", "activities_note"), ("apps_used", "apps", "category_totals", "earlier_history"), ACTIVITIES),
-        (("apps_headline", "apps_note"), ("ai_use",), AI_USE),
-        (("idle_summary", "idle_headline", "idle_note"), ("idle", "breaks_taken"), IDLE)],
+        # UNPLUGGED (AI Tool Usage)
+        # (("apps_headline", "apps_note"), ("ai_use",), AI_USE),
+        # (("idle_summary", "idle_headline", "idle_note"), ("idle", "breaks_taken"), IDLE),
+        (("idle_summary",), ("idle", "breaks_taken"), IDLE)],
     Hours: [(("hours_headline", "hours_note"), None, HOURS)],
     Sections: [
-        (("tasks_headline", "tasks_note"), ("open_tasks",), TASKS),
+        # UNPLUGGED (Overdue & Upcoming Tasks)
+        # (("tasks_headline", "tasks_note"), ("open_tasks",), TASKS),
         (CLOSING_LISTS, ("day_result", "open_tasks", "alerts"), CLOSING),
         (("trend",), ("trend",), TREND)],
     BreakTips: [(tuple(BreakTips.model_fields), None, BREAKS)],
