@@ -21,7 +21,7 @@ Open http://127.0.0.1:8000 . Without Ollama the figures still show, without the 
 
 ## 4. Check it
 - `pip install pytest && python -m pytest -q`
-- Pick user 304, 2026-07-07: active 8h 43m, arrival 09:48, late 78 min.
+- Pick user 304, 2026-07-07: active 8h 43m, arrival 09:48, not late (company hours 10:00 to 19:00).
 - Time 10 reports and adjust `LLM_TIMEOUT` in `.env`.
 
 ## 5. GitHub
@@ -44,7 +44,10 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
     sql/           optional read-only user
 
 ## Rules and assumptions
-- Late Start, Idle Outside Breaks and Low Activity alerts follow fixed limits; one model call writes their messages and may add further alerts, with no limit on the count. Closing notes receive all alerts.
+- The report has no separate Alerts section (unplugged; see `app/templates/report.html`). Code still raises the alerts and passes them to AI Insights. A High alert is always listed under Needs Improvement, in plain wording if the model leaves it out.
+- Shift: only an assignment that is active and not deleted, on a shift that is active and not deleted, counts. If several cover the date, the one updated last in the database is used. Otherwise the company hours in `settings` apply. Shift timings are read as they are in the database now, also for past dates.
+- One verdict for every judged figure: met and better = Good; met and worse = On target, no concern; missed and better = Improving, still short; missed and not better = Needs attention.
+- Attendance stops at 100%, each day before averaging. Extra time is mentioned only in summaries.
 - Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit from `IDLE_ALERT_MIN` in `.env` (30).
 - Productivity, focus and efficiency are scored by the model (90/75/60/40/20) from the rules in `app/llm/scores.py`. A score is kept until the server restarts. No past average for them, because scores are not stored.
 - Rank is by Work Score: 50% attendance, 30% punctuality, 20% idle control (weights in `app/config.py`). Days that owe no time are left out; week and month average the daily scores.
@@ -62,7 +65,7 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - No scores below `MIN_SCORE_SHARE` (default 0.25) of the day's required time.
 - Break tip: the 28 days before the report date; at least 5 days needed.
 - Week, month and rank count only days that have activity.
-- The scoring call marks each app Work or Non-work. No extra tables or databases are needed.
+- Each activity title is labelled Work or Non-work; unclear ones count as Work. Every Non-work title is listed with its time. Empty browser tabs are always Work. No extra tables or databases are needed.
 
 ## Before others use it
 No login yet: keep it on 127.0.0.1. Add access control and limit database grants first.

@@ -150,7 +150,8 @@ def day_figures(rows, start_at, end_at, idle_min, plan=None):
     least = min_active(plan, default_hours)
     return dict(pieces=p, gaps=gaps, first=first, last=last, active=active, idle=idle, expected=expected,
         late=round(late) if late > GRACE_MIN else 0,
-        attendance=round(100 * active / expected, 1) if expected > 0 else None,
+        attendance=min(100, round(100 * active / expected, 1)) if expected > 0 else None,
+        overtime=max(0, active - expected) if expected > 0 else 0,
         productivity=None, scorable=active >= least,
         min_active=least, scheduled=scheduled, label=plan["label"], free=free,
         focus=None, efficiency=None,
@@ -382,7 +383,8 @@ def build(c, user, day, categories=None):
         summary_facts=dict(main_apps=[a for a, _ in main_apps], late_streak=streak, recent_days=len(recent),
                            late_days=len(delays), avg_delay=round(sum(delays) / len(delays)) if delays else 0),
         key_metrics=dict(metrics, arrival=clock(f["first"]), leaving=clock(f["last"]),
-                         expected_min=mins(f["expected"]), idle_after_break_min=after_break),
+                         expected_min=mins(f["expected"]), idle_after_break_min=after_break,
+                         overtime_min=mins(f["overtime"])),
         progress=dict(week=period(week), month=period(month)),
         your_day=dict(
             timeline=blocks,

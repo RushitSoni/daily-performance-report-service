@@ -50,10 +50,13 @@ def settings(c):
 
 #Everything needed to work out the required time of each day, loaded once per report.
 def calendar(c, settings, start, end):
+    # Only shifts that are switched on and not deleted count. Without one, the company hours in settings apply.
     return Calendar(settings,
         assignments=_all(c, """SELECT a.id, a.appuser_id, a.shift_id, a.start_date, a.end_date,
-              s.start_time, s.end_time, s.working_days, s.special_day_rules
-            FROM shift_assignments a JOIN shifts s ON s.id=a.shift_id WHERE a.deleted_at IS NULL"""),
+              s.start_time, s.end_time, s.working_days, s.special_day_rules,
+              a.created_at, a.updated_at
+            FROM shift_assignments a JOIN shifts s ON s.id=a.shift_id WHERE a.deleted_at IS NULL AND a.is_active=1
+              AND s.deleted_at IS NULL AND s.is_active=1"""),
         segments=_all(c, "SELECT id, shift_id, start_time, end_time, order_index FROM shift_segments"),
         holidays=_all(c, """SELECT start_date, end_date FROM holidays
             WHERE deleted_at IS NULL AND status=1 AND type<>'Optional'

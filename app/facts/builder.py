@@ -20,29 +20,42 @@ def hour_range(h):
     f = lambda x: f"{x % 12 or 12}{'AM' if x % 24 < 12 else 'PM'}"
     return f"{f(h)}-{f(h + 1)}"
 
+def verdict(met, direction):
+    """One rule for every measure: the target first, then the change against earlier days.
+    direction: "better", "worse" or "" (no change or nothing to compare). "" when there is no target."""
+    if met is None: return ""
+    if met: return {"better": "Good", "worse": "On target, no concern"}.get(direction, "On target")
+    return "Improving, still short" if direction == "better" else "Needs attention"
+
+# verdict -> colour of the change. Anything on target that dipped stays neutral.
+COLOUR = {"Good": "good", "Improving, still short": "good", "Needs attention": "bad"}
+
 def metric_rows(r, targets):
-    """Each row is judged twice: against the 7-day average and against the target."""
+    """Each row is judged against its target and the 7-day average (see verdict)."""
     k, v, a, lim = r["key_metrics"], r["day_values"], r["averages"], r["limits"]
     pct = lambda x: None if x is None else f"{round(x, 1)}%"
     rows = []
 
     def add(name, today, avg, target, fmt, higher, unit, met=None, gap=None, goal=None, show=None):
-        change = trend = ""
+        change = direction = ""
         if avg is not None and fmt is not pct: avg = round(avg)  # subtract what the reader sees
         if avg is not None and today is not None:
             diff = round(today - avg, 1)
             if round(diff): 
                 change = ("▲ " if diff > 0 else "▼ ") + unit(abs(diff))
-                trend = "good" if (diff > 0) == higher else "bad"
+                direction = "better" if (diff > 0) == higher else "worse"
             else: change = "No change"
         if met is None and target is not None and today is not None:
             met = today >= target if higher else today <= target
         if met is False and gap is None:
-            gap = f'{unit(round(abs(target - today), 1))} {"short" if higher else "over"}'
-        if met and trend == "bad": trend = ""  # still on target: a small dip is not shown as bad
+            size = unit(round(abs(target - today), 1))  # names the figure, so a sentence never says just "the limit"
+            gap = f"{size} short of the {fmt(target)} target" if higher else f"{size} over the {fmt(target)} limit"
+        judged = verdict(met, direction)
+        trend = COLOUR.get(judged, "") if judged else {"better": "good", "worse": "bad"}.get(direction, "")
+        tone = "" if met is None else "good" if met else "bad"
         rows.append(dict(name=name, today=show or fmt(today), avg=fmt(avg) if avg is not None else "—",
                          target=goal if goal and target is not None else (("≥ " if higher else "≤ ") + fmt(target) if target is not None else "—"),
-                         change=change or "—", trend=trend, met=met, gap="" if met is None else "On target" if met else gap))
+                         change=change or "—", trend=trend, tone=tone, verdict=judged, met=met, gap="" if met is None else "On target" if met else gap))
 
     mins_ = lambda x: hm(x)
     planned = r.get("scheduled", True)
@@ -55,7 +68,7 @@ def metric_rows(r, targets):
     add("Late", k["late"]["today"], k["late"]["avg_7"], owed(0), mins_, False, mins_, goal="0m")
     early = v["shift_end"] - v["leave_min"]
     add("Leaving", v["leave_min"], a["leave_min"], owed(v["shift_end"]), clock, True, mins_,
-        met=early <= 0 if planned else None, gap=f"{hm(early)} early", goal=clock(v["shift_end"]))
+        met=early <= 0 if planned else None, gap=f"{hm(early)} before the {clock(v['shift_end'])} end time", goal=clock(v["shift_end"]))
     add(IDLE_OUTSIDE, k["idle_after_break_min"], a["after_break"], lim["idle"], mins_, False, mins_)
     for name, key in (("Productivity", "productivity"), ("Focus", "focus")):
         add(name, k[key]["today"], k[key]["avg_7"], targets[key], pct, True, pct)
@@ -67,8 +80,8 @@ def metric_rows(r, targets):
         show=f'{hour_range(best["hour"])} ({best["pct"]}%)')
     worst = min(full, key=lambda h: h["pct"])
     low = worst["pct"] < lim["low"]
-    add("Low Hour", worst["pct"], None, lim["low"], pct, True, pct, met=not low, goal="None",
-        gap=f'Below {lim["low"]}%', show=f'{hour_range(worst["hour"])} ({worst["pct"]}%)' if low else "None")
+    add("Low Hour", worst["pct"], None, lim["low"], pct, True, pct, met=not low, goal=f'≥ {lim["low"]}%',
+        gap=f'Below {lim["low"]}%', show=f'{hour_range(worst["hour"])} ({worst["pct"]}%)')
     return rows
 
 def rank_summary(r, target):
@@ -117,7 +130,7 @@ def signed_points(n):
     return "the same" if not n else f'{abs(n)} points {"higher" if n > 0 else "lower"}'
 
 def month_percent(p):
-    return f'{round(100 * p["worked_min"] / p["expected_min"])}%' if p["expected_min"] else None
+    return f'{min(100, round(100 * p["worked_min"] / p["expected_min"]))}%' if p["expected_min"] else None
 
 def period_facts(p):
     return dict(worked=hm(p["worked_min"]), expected=hm(p["expected_min"]), worked_percent=month_percent(p),
@@ -154,7 +167,7 @@ def measures(r):
             word = f'{m["change"][2:]} {pair[0] if up else pair[1]}'
         out.append(dict(name=name, value=m["today"], goal=goal if m["met"] is not None else None,
                         result=None if m["met"] is None else "goal met" if m["met"] else f'goal missed: {m["gap"]}',
-                        history=history(m["avg"], days, word)))
+                        verdict=m.get("verdict") or None, history=history(m["avg"], days, word)))
     return out
 
 def real_tasks(r):
@@ -192,7 +205,13 @@ def overview_facts(r, targets):
     task = next(iter(real_tasks(r)), None)
     judged = [m for m in rows if m["met"] is not None]
     missed = [m for m in judged if not m["met"]]
+    split, top = r.get("work_split"), next(iter(r.get("alerts") or []), None)
+    over = k.get("overtime_min") or 0
     return {
+        "productive_time": split and hm(split["work_min"]), "non_work_time": split and hm(split["non_min"]),
+        "longest_continuous_stretch": longest_stretch(r) if "your_day" in r and "timeline" in r["your_day"] else None,
+        "main_risk": top and top["level"] != "Low" and alert_sentence(top["type"], alert_facts(r)[top["type"]]) or None,
+        "overtime": hm(over) if over >= OVERTIME_MIN else None,
         "name": r["employee"], "date": str(r["date"]),
         **attendance_times(r),
         "time_from_arrival_to_leaving": day_span(k), "active": hm(k["active"]["today"]),
@@ -204,8 +223,8 @@ def overview_facts(r, targets):
         "measures": measures(r),
         "measure_counts": dict(goals_met=len(judged) - len(missed), goals_checked=len(judged),
                                met=[m["name"] for m in judged if m["met"]], missed=[m["name"] for m in missed],
-                               missed_but_better_than_before=[m["name"] for m in missed if m["trend"] == "good"],
-                               missed_and_worse_than_before=[m["name"] for m in missed if m["trend"] == "bad"]),
+                               improving_but_still_short=[m["name"] for m in missed if m.get("verdict") == "Improving, still short"],
+                               needs_attention=[m["name"] for m in missed if m.get("verdict") == "Needs attention"]),
         "week": period_facts(r["progress"]["week"]), "month": period_facts(r["progress"]["month"]),
         "recorded_days_this_month": len(r["month_days"]),
         "today_position": None if not r["rank"] else
@@ -286,6 +305,23 @@ def alert_facts(r):
         out[a["type"]] = dict(data, level=a["level"], days_this_week=a.get("this_week"))
     return out
 
+# Plain wording of a raised alert, used for the main risk and if the model leaves a High alert out.
+SENTENCES = dict(
+    late_start="Arrived {value} late.",
+    idle_outside_breaks="Idle time outside breaks was {value} against a {limit} limit.",
+    low_hours="Activity was {limit} at {low_hours}.",
+    short_hours="Active time was {value} against {limit} expected.",
+    early_leave="Left {value} before the planned end.",
+    low_productivity="Productivity was {value} against a {limit} target.",
+    low_efficiency="Efficiency was {value} against a {limit} target.",
+    overdue_tasks="Overdue tasks: {value}.",
+    undated_tasks="Open tasks without a due date: {value}.")
+
+def alert_sentence(kind, data):
+    data = dict(data)
+    if "low_hours" in data: data["low_hours"] = ", ".join(data["low_hours"])
+    return SENTENCES[kind].format(**data)
+
 def task_facts(r):
     due = r["tasks_due"]
     state = lambda d: "no due date" if d is None else f"overdue by {-d} days" if d < 0 else \
@@ -322,6 +358,9 @@ def trend_facts(r):
         out[f"average_of_previous_{days}_days"] = hm(usual)
         out["compared_with_average"] = compared(t["active_min"], usual)
     out.pop("today_is", None)
+    out["measures"] = [{k: m[k] for k in ("name", "value", "verdict", "history") if m.get(k)}
+                       for m in measures(r) if m.get("verdict") and m["name"] not in ("Peak Hour", "Low Hour")] \
+        if r.get("metric_rows") else []
     if not days:
         out["period_checked"] = "last 28 days"
     recent = r.get("recent_days") or []
@@ -350,14 +389,19 @@ def patterns(recent, limits):
                 active_time=run("active_min"), idle_outside_breaks=run("idle_min"))
 
 # A strength needs to be well above the target, not only to meet it.
-STANDOUT = dict(productivity=80, focus=80, efficiency=80, attendance=110)
+STANDOUT = dict(productivity=80, focus=80, efficiency=80)
+OVERTIME_MIN = 30      # less than this over the expected time is not worth mentioning
+OVERTIME_SHARE = 0.1   # over the expected time by this share is a standout result
 
 def standouts(r):
     k = r["key_metrics"]
     values = dict(productivity=k["productivity"]["today"], focus=k["focus"]["today"],
-                  efficiency=r["day_values"]["efficiency"],
-                  attendance=k["attendance"]["today"])
-    return [f"{n.title()} {v}%" for n, v in values.items() if v is not None and v >= STANDOUT[n]]
+                  efficiency=r["day_values"]["efficiency"])
+    out = [f"{n.title()} {v}%" for n, v in values.items() if v is not None and v >= STANDOUT[n]]
+    # Attendance stops at 100%, so extra time is judged on its own.
+    over, expected = k.get("overtime_min") or 0, k.get("expected_min") or 0
+    if expected and over >= OVERTIME_SHARE * expected: out.append(f"{hm(over)} of overtime")
+    return out
 
 def section_facts(r):
     """One group of facts for each topic, so a section has nothing else to drift into."""

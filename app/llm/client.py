@@ -3,6 +3,7 @@ import httpx
 from pydantic import create_model
 from app import config as cfg
 from app.llm import usage
+from app.facts.builder import alert_sentence
 from app.validate.numbers import keep_good
 from app.validate.schema import measures_of, met_named, Alert, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields, CLOSING_LISTS
 
@@ -17,6 +18,9 @@ How to read the facts (the same shape for every person and day):
 - A name describes exactly its own value. Do not turn it into something wider or narrower.
 - A goal met is good, even when the figure is below the earlier average. Never present it as a problem.
   A goal missed is still a problem, even when the figure is better than before.
+- verdict is already decided from the goal and history. Follow it and never change it:
+  "Good": met and better. "On target, no concern": met though not as good as before, so never a problem.
+  "Improving, still short": missed but better, so say both. "Needs attention": missed and not better.
 - A break lasts from break_from to break_to. idle_beyond_allowance is idle time after it, never "during" it.
 - breaks_taken lists the only breaks of the day. When it is "none", no sentence says that something
   happened before, during or after a break.
@@ -45,7 +49,9 @@ How to write well:
 - Do not praise or blame beyond what the facts show.
 
 Limits that always apply:
-- Use only the facts in the JSON. Something missing from the facts is not mentioned.
+- Use only the facts in the JSON. Something missing from the facts is not mentioned: never write that
+  it was not recorded or is not available.
+- Whenever you mention a limit, goal or target, give its figure, for example "over the 30m limit".
 - Copy numbers, percentages and times exactly, written as digits, including small counts. Never calculate, round or add a number.
   For comparisons, rely on the comparison the facts give; with no earlier figure there is no change to
   report, so never call it higher, lower or unchanged.
@@ -60,9 +66,11 @@ Return only JSON that matches the schema."""
 
 INSIGHTS = """From the window titles, give up to 4 short work themes. Return only JSON that matches the schema."""
 
-SUMMARY = """executive_summary: 3 short paragraphs, in order of importance. Open with the most significant result
-of the day and its cause if the facts show one. Then the work done (tell what it was, not only a list of
-apps), and one point to watch."""
+SUMMARY = """executive_summary: 3 or 4 items, each one short sentence, in this order. State each fact only once.
+1. active against expected_active, with productive_time and non_work_time. Add overtime only if it is given.
+2. main_task and what the work was. Do not only list apps.
+3. longest_continuous_stretch, as the longest uninterrupted work period, with its length, from and to.
+4. main_risk, in your own words. Leave this item out when there is no main_risk."""
 
 METRICS = """metrics_headline and metrics_note: how the measures stand against their goals, and what to fix first.
 metrics_note is at most 2 sentences about what matters most. Do not list every measure."""
@@ -100,12 +108,14 @@ strengths
 2. If none, a goal met or a clear gain over earlier days. Call it what it is, not outstanding.
 
 improve
-1. First, missed goals and clear drops.
-2. A goal that was met never goes here, even when it is below earlier days.
+1. Every High alert, with its figure against its limit.
+2. Then measures that "Needs attention", then "Improving, still short" (say that it improved).
+3. A goal that was met never goes here, even when it is below earlier days.
 
 action
 - One practical next step for each problem or improve point.
-- alerts is already shown to the reader. Never restate an alert. Say what to do about it, starting with High ones.
+- alerts are shown to the reader only through these notes. State the problem in improve and, in action,
+  say what to do about it without restating it. Every High alert has an action.
 
 Each point appears in one list only. Return an empty list only when the facts truly give nothing.
 
@@ -120,6 +130,7 @@ Choose what matters most, for example:
 - a measure rising or falling over several days
 - something repeating, such as late arrivals or long idle time (take the counts from patterns)
 - today standing out from the usual, or staying steady
+measures gives a verdict for each target. Word the verdicts that matter and never change one.
 Do not just restate today's figures. Call it a trend only when 3 or more days show it; with fewer,
 call it a comparison. If earlier_days_recorded is 0, say there is no earlier day in the last 28 days
 to compare with.
@@ -171,8 +182,9 @@ TIMES = ("day_type", "planned_start", "planned_end", "arrived", "left", "arrived
 # Each section is written on its own: (fields, facts it may see, instructions). None means all facts.
 PARTS = {
     Overview: [
-        (("executive_summary",), TIMES + ("name", "date", "active", "expected_active", "breaks_taken", "main_task",
-                                          "main_apps", "window_titles", "measures", "measure_counts"), SUMMARY),
+        (("executive_summary",), ("name", "date", "day_type", "active", "expected_active", "overtime", "productive_time",
+                                  "non_work_time", "main_task", "main_apps", "window_titles",
+                                  "longest_continuous_stretch", "main_risk"), SUMMARY),
         (("metrics_headline", "metrics_note"), TIMES + ("measures", "measure_counts"), METRICS),
         # UNPLUGGED (Progress & Punctuality, Your Rank)
         # (("progress_note",), ("week", "month", "recorded_days_this_month", "lateness", "earlier_history"), PROGRESS),
@@ -290,6 +302,19 @@ def alerts(facts):
 def insights(titles):
     return ask(INSIGHTS, {"window_titles": [t[:120] for t in titles]}, Insights)
 
+# Words that show the improve list already speaks about a raised alert.
+COVERED = dict(late_start=r"\blate\b", idle_outside_breaks=r"\bidle\b",
+               low_hours=r"\blow(est)?[- ](activity|hour)|\bactivity\b[^.]*\b(under|below|low)",
+               short_hours=r"\bactive (time|hours)\b|\battendance\b|\bshort (work|hours|day)",
+               early_leave=r"\bleft\b|\bearly\b", low_productivity=r"\bproductivity\b", low_efficiency=r"\befficiency\b",
+               overdue_tasks=r"\boverdue\b", undated_tasks=r"\bdue date")
+
+def uncovered(improve, facts):
+    """High alerts that the improve list does not mention."""
+    text = " ".join(improve or [])
+    return [t for t, a in (facts.get("alerts") or {}).items()
+            if t in COVERED and a.get("level") == "High" and not re.search(COVERED[t], text, re.I)]
+
 def write(model, facts):
     """Every field of the model. Failing sentences are removed; None if nothing is left."""
     out = dict.fromkeys(model.model_fields)
@@ -299,15 +324,26 @@ def write(model, facts):
         if fields != CLOSING_LISTS and not required & set(fields): continue  # nothing to say, for example no tasks
         part = create_model(f"{model.__name__}_{fields[0]}", **{f: (model.model_fields[f].annotation, ...) for f in fields})
         data = facts if keys is None else {k: facts[k] for k in keys if k in facts}
-        reply = ask(f"{RULES}\n\n{prompt}", data, part,
-                    reject=lambda o: {k: w for k, w in problems(o, facts, model).items() if k not in unused})
-        if not reply: continue
+        def reject(o):
+            found = {k: w for k, w in problems(o, facts, model).items() if k not in unused}
+            if "improve" in o and (lost := uncovered(o["improve"], facts)):
+                found["improve"] = f"also cover these High alerts: {', '.join(lost)}"
+            return found
+        reply = ask(f"{RULES}\n\n{prompt}", data, part, reject=reject)
+        if not reply:
+            # High alerts are shown even when the model gives no answer.
+            if fields == CLOSING_LISTS:
+                out["improve"] = [alert_sentence(t, facts["alerts"][t]) for t in uncovered([], facts)] or None
+            continue
         found = problems(reply, facts, model)
         for k, v in reply.items():
             if k in unused: continue
             if k in found:
                 logging.warning("AI field trimmed: %s | reason: %s | text: %r", k, found[k], v)
                 v = trimmed(v, facts, k) if v else None
+            if k == "executive_summary" and v: v = v[:4]
+            if k == "improve":
+                v = (v or []) + [alert_sentence(t, facts["alerts"][t]) for t in uncovered(v or [], facts)]
             if k == "metrics_note" and v: v = " ".join(re.split(r"(?<=[.!?])\s+", v)[:2])
             # The model answered but had nothing for a closing list.
             if model is Sections and k in CLOSING_LISTS and not v:

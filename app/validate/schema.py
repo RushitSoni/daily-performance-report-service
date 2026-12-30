@@ -183,6 +183,8 @@ MISSED_DAY = re.compile(r"\b(shift|work ?day|day) was (\w+ )?missed\b|\bmissed (
                         r"\babsen(t|ce)\b", re.I)
 NOT_A_STRENGTH = re.compile(r"\b(falling short|fell short|short of|below|missed|missing|too low|is low|currently low)\b", re.I)
 
+CONCERN = re.compile(r"\b(concern\w*|problem\w*|needs attention|worrying)\b", re.I)
+
 # History only reaches back about a month, so these claims must say so.
 NO_HISTORY = re.compile(r"\b(only|first|single) recorded day\b|\bfirst day of\b|\bno (earlier|previous|past|prior) "
                         r"(day|data|history|record)|\bno historical\b", re.I)
@@ -195,6 +197,9 @@ def field_claim(field, text: str, facts: dict):
     if MISSED_DAY.search(text): return "the person worked that day, arriving late is not missing the shift"
     if field in ("rank_headline", "rank_note") and NOT_IN_SCORE.search(text):
         return "the rank score uses only attendance, punctuality and idle time outside breaks"
+    if field == "trend" and any(met_named(s, facts) and CONCERN.search(s) and not NEGATED.search(s)
+                                for s in re.split(r"(?<=[.!?])\s+", text)):
+        return "a goal that was met is not a concern"
     if field == "improve" and met_named(text, facts):
         return "a goal that was met is not something to improve, even when it is below the earlier average"
     if field and field.startswith(("lunch_", "tea_")) and re.search(r"\busual", text, re.I):

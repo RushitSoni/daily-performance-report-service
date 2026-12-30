@@ -2,7 +2,7 @@
 All times are timedeltas from midnight."""
 import json
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 ZERO = timedelta()
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -63,7 +63,9 @@ class Calendar:
         self.settings = settings
         self.schedule = json.loads(settings.get("work_schedule") or "{}")
         self.assignments, self.segments, self.leaves = defaultdict(list), defaultdict(list), defaultdict(list)
-        for a in sorted(assignments, key=lambda a: (a["start_date"], a["id"]), reverse=True):
+        # When several assignments cover a day, the one updated last in the database is used.
+        latest = lambda a: (a.get("updated_at") or a.get("created_at") or datetime.min, a["id"])
+        for a in sorted(assignments, key=latest, reverse=True):
             self.assignments[a["appuser_id"]].append(a)
         for s in sorted(segments, key=lambda s: (s["order_index"], s["id"])):
             self.segments[s["shift_id"]].append((s["start_time"], s["end_time"]))

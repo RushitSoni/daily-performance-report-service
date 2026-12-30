@@ -13,6 +13,7 @@ section{background:#fff;border:1px solid #d8dee8;border-radius:10px;padding:16px
 h2{margin:0 0 8px;font-size:17px}table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 .note{color:#475569;margin:8px 0 0}
+.nonwork td:first-child{overflow-wrap:anywhere;width:100%}.nonwork td:nth-child(2){white-space:nowrap}td{vertical-align:top}.sub{margin:10px 0 4px}
 .good{color:#15803d;font-weight:600}.bad{color:#b91c1c;font-weight:600}
 .insight{border-left:4px solid #1d4ed8;background:#f1f5fb;padding:10px 14px;margin-top:12px;border-radius:6px}.insight p{margin:2px 0}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
@@ -62,7 +63,7 @@ th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 #load{width:42px;height:42px;margin:48px auto;border:4px solid #cbd5e1;border-top-color:#1d4ed8;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 [hidden]{display:none!important}
-@page{margin:12mm}
+@page{size:A4;margin:10mm}
 section{box-shadow:0 1px 3px #0f172a0f}h2{color:#111a33}tr:hover td{background:#f8fafc}
 button:hover:not(:disabled){filter:brightness(1.1)}
 .brk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
@@ -71,8 +72,22 @@ button:hover:not(:disabled){filter:brightness(1.1)}
 .brk-label{font-size:12px;color:#64748b;margin:12px 0 2px}.brk-card .tool{grid-template-columns:60px 1fr 45px;font-size:13px}
 .track i.pick{background:#b45309}.track i.dim{background:#94a3b8}
 @media(max-width:520px){.brk-grid{grid-template-columns:1fr}}
-@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{background:#fff}main{max-width:none;padding:0}
-select,button,#msg,#load{display:none!important}section{break-inside:avoid}}
+@media print{
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{background:#fff;font-size:11.5px;line-height:1.35}main{max-width:none;padding:0}
+.controls,#msg,#load{display:none!important}
+header{padding:12px 16px;border-radius:8px}h1{font-size:20px;margin:2px 0}.kicker,#meta{font-size:11px}
+/* Long sections may continue on the next page; headings, rows and boxes stay whole. */
+section{margin-top:8px;padding:9px 12px;border-radius:8px;box-shadow:none;overflow:visible}
+h2{font-size:13.5px;margin-bottom:5px}h2,.head,.sub{break-after:avoid}p{margin:3px 0;orphans:3;widows:3}
+table{table-layout:auto}thead{display:table-header-group}th,td{padding:2px 6px}
+tr,.card,.insight,.note-card,.closing,.tool,.cards,.bar-day{break-inside:avoid}
+.note{margin-top:4px}.insight{margin-top:6px;padding:5px 10px}
+.cards{gap:6px}.cards.three{grid-template-columns:repeat(3,1fr)}.cards.five{grid-template-columns:repeat(5,1fr)}
+.card{padding:6px 8px;border-top-width:3px}.card b{font-size:16px}.card span{font-size:10.5px}
+.tool{margin:3px 0}.hours{min-width:0}.pill{font-size:10.5px;padding:0 8px}
+.closing{gap:8px}.note-card{padding:7px 10px}.note-card li{margin:2px 0}.foot{margin-top:4px;font-size:10.5px}
+}
 </style>
 <main><header><div class="kicker">Daily Performance Report</div><h1 id="who">Select An Employee</h1><div id="meta"></div>
 <div class="controls"><select id="emp" aria-label="Employee"></select><select id="day" aria-label="Date"></select><button id="go">Generate</button><button id="pdf" hidden>Download PDF</button></div>
@@ -81,7 +96,7 @@ select,button,#msg,#load{display:none!important}section{break-inside:avoid}}
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'—').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const hm=m=>m==null?'—':(m>=60?Math.floor(m/60)+'h ':'')+Math.round(m%60)+'m';
-const table=(h,rows)=>rows.length?`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`:'<p>None.</p>';
+const table=(h,rows)=>rows.length?`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`:'<p>None.</p>';
 const sec=(title,body)=>`<section><h2>${title}</h2>${body}</section>`;
 async function api(url,body){const r=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'Request failed');return d}
@@ -99,14 +114,14 @@ function tidy(){document.querySelectorAll('.insight,.note-card').forEach(b=>b.hi
  document.querySelectorAll('#out section').forEach(s=>s.hidden=![...s.children].some(c=>c.tagName!='H2'&&!c.hidden&&c.textContent.trim()))}
 const past=r=>{const n=r.trend.days_in_average;return n==1?'Previous Day':n?n+'-Day Avg':'Past Avg'};
 function metricsSection(r){
- return sec('Key Metrics',table(['Metric','Today','Target',past(r),'Change','Against Target'],r.metric_rows.map(m=>[m.name,
-  `<span class="${m.met==null?'':m.met?'good':'bad'}">${esc(r.scoring&&['Productivity','Focus','Efficiency'].includes(m.name)?'Scoring…':m.today)}</span>`,esc(m.target),esc(m.avg),
-  `<span class="${m.trend}">${esc(m.change)}</span>`,`<span class="${m.met==null?'':m.met?'good':'bad'}">${m.met==null?'—':(m.met?'✓ ':'✗ ')+esc(m.gap)}</span>`]))
-  +`<p class="note">Green is better or on target. Red is worse or off target.</p>${Object.entries(r.score_reasons||{}).filter(([,v])=>v).map(([k,v])=>`<p class="note"><b>${k[0].toUpperCase()+k.slice(1)}:</b> ${esc(v)}</p>`).join('')}${aiBox('metrics_headline','metrics_note')}`)}
+ const shown=m=>r.scoring&&['Productivity','Focus','Efficiency'].includes(m.name)?'Scoring…':m.today;
+ return sec('Key Metrics',table(['Metric','Today','Target',past(r),'Change'],r.metric_rows.map(m=>[m.name,
+  `<span class="${m.tone}">${esc(shown(m))}</span>`,esc(m.target),esc(m.avg),`<span class="${m.trend}">${esc(m.change)}</span>`]))
+  +`<p class="note">Today: green is on target, red is missed. Change: green is better, red is worse and off target.</p>${Object.entries(r.score_reasons||{}).filter(([,v])=>v).map(([k,v])=>`<p class="note"><b>${k[0].toUpperCase()+k.slice(1)}:</b> ${esc(v)}</p>`).join('')}${aiBox('metrics_headline','metrics_note')}`)}
 function progressSection(r){
  const p=r.progress;
  const time=(title,x)=>{const n=x.expected_min?Math.round(100*x.worked_min/x.expected_min):0;
-  return `<div class="card ${n<100?'warn':''}">${title}<b>${hm(x.worked_min)}</b><div class="meter"><i style="width:${Math.min(n,100)}%"></i></div><span>Of ${hm(x.expected_min)} (${n}%)</span></div>`};
+  return `<div class="card ${n<100?'warn':''}">${title}<b>${hm(x.worked_min)}</b><div class="meter"><i style="width:${Math.min(n,100)}%"></i></div><span>Of ${hm(x.expected_min)} (${Math.min(n,100)}%)</span></div>`};
  const count=(title,key)=>`<div class="card ${p.month[key]?'warn':''}">${title}<b>${p.month[key]}</b><span>This Month, ${p.week[key]} This Week</span></div>`;
  const bars=r.month_days.map(d=>`<div class="d" title="${d.date}: ${hm(d.worked_min)} of ${hm(d.expected_min)}${d.late_min?', '+d.late_min+' min late':''}"><div class="col"><i class="${d.worked_min<d.expected_min?'short':''}" style="height:${d.expected_min?Math.min(100,100*d.worked_min/d.expected_min):100}%"></i></div><div class="dot ${d.late_min?'late':''}"></div>${d.date.slice(8)}</div>`).join('');
  return sec('Progress & Punctuality',`<div class="cards">${time('This Week',p.week)}${time('This Month',p.month)}${count('Late Days','late_days')}${count('Short Days','short_days')}</div>
@@ -139,12 +154,12 @@ function daySection(r){
  const rows=r.your_day.tasks.map(t=>[esc(t.project),esc(t.task),esc(title(t.priority)),esc(title(t.status)),day(t.due),hm(t.min)]);
  return sec('Your Day',bar+table(['Project','Task','Priority','Status','Due','Time'],rows)+'<p id="themes"></p>'+aiBox('day_headline','day_note'))}
 function workSection(r){
- const s=r.work_split,share=m=>s.total_min?Math.round(1000*m/s.total_min)/10+'% of total':'';
+ const s=r.work_split;
  const card=(t,v,sub,cls='')=>`<div class="card ${cls}">${t}<b>${v}</b><span>${sub}</span></div>`;
  const wait=r.sorting?'Sorting…':'—';
- return sec('Total, Productive and Non-Productive Time',`<div class="cards">${card('Total Worked',hm(s?s.total_min:r.key_metrics.active.today),'Active Time, Idle Removed')}${card('Productive',s?hm(s.work_min):wait,s?share(s.work_min):'Work')}${card('Non-Productive',s?hm(s.non_min):wait,s?share(s.non_min):'Non-work',s&&s.non_min?'warn':'')}</div>`
+ return sec('Total, Productive and Non-Productive Time',`<div class="cards three">${card('Total Worked',hm(s?s.total_min:r.key_metrics.active.today),'Active Time, Idle Removed')}${card('Productive',s?hm(s.work_min):wait,'Work')}${card('Non-Productive',s?hm(s.non_min):wait,'Non-work',s&&s.non_min?'warn':'')}</div>`
   +(s?`<p class="note">${hm(s.work_min)} + ${hm(s.non_min)} = ${hm(s.total_min)}. AI labels each activity; code adds the time.</p>`:r.sorting?'':'<p class="note">The split is unavailable. Check that Ollama is running, then generate again.</p>')
-  +(s&&s.remarks.length?`<p><b>Unclear, Counted As Work: ${hm(s.unclear_min)}</b></p>`+table(['Activity','Time','Remark'],s.remarks.map(x=>[esc(x.title),x.time,esc(x.remark)])):''))}
+  +(s&&s.non_work.length?`<p class="sub"><b>Non-Work Activities</b></p><div class="nonwork">${table(['Activity','Time'],s.non_work.map(x=>[esc(x.title),esc(x.time)]))}</div>`:''))}
 function activitiesSection(r){
  const t=r.top_activities;
   const share=n=>`<div class="share"><u><i style="width:${n}%"></i></u>${n||'<1'}%</div>`;
@@ -229,7 +244,6 @@ function render(r){
  +activitiesSection(r)
  +idleSection(r)
  +hoursSection(r)
- +alertsSection(r)
  +closingSection(r)
  +trendSection(r)
  /* UNPLUGGED sections. To restore one, move its line up into the list above.
@@ -239,6 +253,7 @@ function render(r){
  +aiSection(r)
  +breakSection(r)
  +tasksSection(r)
+ +alertsSection(r)   (also add 'alerts' before 'closing' in the text loop below)
  */}
 async function loadDates(){$('day').innerHTML=(await api(`/employees/${$('emp').value}/dates`)).map(d=>`<option>${d}</option>`).join('')}
 const fail=e=>$('msg').textContent=e.message;
@@ -255,8 +270,8 @@ $('go').onclick=async()=>{const body={employee_id:+$('emp').value,date:$('day').
   $('msg').textContent='Scoring the day…';
   try{r=await api('/reports/scores',body)}catch(e){r.scoring=false;r.sorting=false}
   render(r);waitAi();
-  // UNPLUGGED: 'apps' (Work Themes in Your Day) and 'break' (Break Tip). Add them back here to restore.
-  for(const group of ['overview','day','alerts','closing']){
+  // UNPLUGGED: 'apps' (Work Themes in Your Day), 'break' (Break Tip) and 'alerts' (Alerts). Add them back here to restore.
+  for(const group of ['overview','day','closing']){
    $('msg').textContent='Writing the AI text…';
    let t={};try{t=await api(`/reports/text/${group}`,body)}catch(e){}
    if(t.text)fillAi(t.text);
