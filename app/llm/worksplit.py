@@ -117,7 +117,17 @@ def get(items, ask_model):
         total_min=total_min, work_min=total_min - non_min, non_min=non_min,  # the two always add up
         non_work=[dict(title=t.replace("*", "")[:160], time=hm(round(sec / 60)) if sec >= 30 else "<1m")
                   for t, sec in sorted(listed.items(), key=lambda i: -i[1])],
-        apps={a: (round(w / 60), round(n / 60)) for a, (w, n) in apps.items()})
+        apps={a: (round(w / 60), round(n / 60)) for a, (w, n) in apps.items()},
+        titles={x["key"][2][:120]: _cache[x["key"]] for x in items})
+
+def add_to(facts, split):
+    """Gives the score model the work and non-work parts of each app and title."""
+    if not split: return
+    for key, i in (("work_apps", 0), ("non_work_apps", 1)):
+        ranked = sorted(split["apps"].items(), key=lambda a: -a[1][i])
+        facts[key] = [dict(app=a, time=hm(v[i])) for a, v in ranked if v[i]]
+    for t in facts.get("window_titles", []):
+        if label := split["titles"].get(t["title"]): t["type"] = label
 
 def apply(r, split):
     """Puts the split into the report, so Top Activities and this section always agree."""

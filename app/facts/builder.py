@@ -33,7 +33,7 @@ COLOUR = {"Good": "good", "Improving, still short": "good", "Needs attention": "
 def metric_rows(r, targets):
     """Each row is judged against its target and the 7-day average (see verdict)."""
     k, v, a, lim = r["key_metrics"], r["day_values"], r["averages"], r["limits"]
-    pct = lambda x: None if x is None else f"{round(x, 1)}%"
+    pct = lambda x: None if x is None else f"{round(x, 1):g}%"
     rows = []
 
     def add(name, today, avg, target, fmt, higher, unit, met=None, gap=None, goal=None, show=None):
@@ -207,10 +207,16 @@ def overview_facts(r, targets):
     missed = [m for m in judged if not m["met"]]
     split, top = r.get("work_split"), next(iter(r.get("alerts") or []), None)
     over = k.get("overtime_min") or 0
+    risk = None
+    if top and top["level"] != "Low":
+        risk = alert_sentence(top["type"], alert_facts(r)[top["type"]])
+        if top["type"] == "early_leave":
+            risk = f"Left at {k['leaving']}, {top['value']} before the {clock(r['day_values']['shift_end'])} end time."
     return {
         "productive_time": split and hm(split["work_min"]), "non_work_time": split and hm(split["non_min"]),
         "longest_continuous_stretch": longest_stretch(r) if "your_day" in r and "timeline" in r["your_day"] else None,
-        "main_risk": top and top["level"] != "Low" and alert_sentence(top["type"], alert_facts(r)[top["type"]]) or None,
+        "main_risk": risk,
+        "stretch_line": stretch_line(r),
         "overtime": hm(over) if over >= OVERTIME_MIN else None,
         "name": r["employee"], "date": str(r["date"]),
         **attendance_times(r),
@@ -240,6 +246,21 @@ def longest_stretch(r):
     a, z = max(zip(edges[::2], edges[1::2]), key=lambda x: to_min(x[1]) - to_min(x[0]))
     return {"from": a, "to": z, "length": hm(to_min(z) - to_min(a))}
 
+def split_apps(apps, key):
+    """Apps ranked by one part only (work_min or non_min), so a mixed app keeps both parts."""
+    found = sorted((a for a in apps if a.get(key)), key=lambda a: -a[key])
+    return [dict(app=a["app"], time=hm(a[key])) for a in found[:8]]
+
+def parts_of(a):
+    if not (a.get("work_min") and a.get("non_min")): return {}
+    return dict(work_time=hm(a["work_min"]), non_work_time=hm(a["non_min"]))
+
+def stretch_line(r):
+    """The longest uninterrupted period, written by code."""
+    if "your_day" not in r or "timeline" not in r["your_day"]: return None
+    s = longest_stretch(r)
+    return f"The longest uninterrupted work period was {s['length']}, from {s['from']} to {s['to']}."
+
 def day_facts(r):
     """Facts for your day, activities, AI use and idle time."""
     k, i, ai = r["key_metrics"], r["idle"], r["ai_usage"]
@@ -264,9 +285,11 @@ def day_facts(r):
         "tasks": [dict(title=t["task"], project=t["project"], status=t["status"], time=hm(t["min"]))
                   for t in real_tasks(r)[:5]],
         "apps_used": len(r["top_activities"]["apps"]),
-        "apps": [dict(app=a["app"], category=a["category"], time=hm(a["min"]), share=f'{a["share"]}%',
+        "apps": [dict(app=a["app"], category=a["category"], time=hm(a["min"]), share=f'{a["share"]}%', **parts_of(a),
                       history=history(hm(a["avg_min"]), days, compared(a["min"], a["avg_min"])))
                  for a in r["top_activities"]["apps"][:8]],
+        "work_apps": split_apps(r["top_activities"]["apps"], "work_min"),
+        "non_work_apps": split_apps(r["top_activities"]["apps"], "non_min"),
         "category_totals": {c: hm(m) for c, m in r["top_activities"]["categories"].items()},
         "ai_use": dict(total=hm(ai["total_min"]), share=f'{ai["share"]}%',
                        history=history(hm(ai["avg_min"]), days, compared(ai["total_min"], ai["avg_min"])),
@@ -383,7 +406,7 @@ def patterns(recent, limits):
             n = 1
             while n < len(v) and moved(v[-n - 1], v[-n]): n += 1
             if n >= 3: return f"{word} for {n} days in a row"
-    return dict(days_counted=len(recent),
+    return dict(days_counted=len(recent), idle_limit=hm(limits["idle"]),
                 late_days=sum(bool(d["late_min"]) for d in recent),
                 days_over_idle_limit=sum(d["idle_min"] > limits["idle"] for d in recent),
                 active_time=run("active_min"), idle_outside_breaks=run("idle_min"))

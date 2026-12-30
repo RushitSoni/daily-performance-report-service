@@ -124,10 +124,15 @@ def amount(q):
 def no_breaks(facts: dict) -> bool:
     return "none" in (facts.get("breaks_taken"), facts.get("day_result", {}).get("breaks_taken"))
 
+# "3m over the 30m limit of 33m": a second figure hung on a limit that already has one.
+DOUBLE_LIMIT = re.compile(r"\d+(?:\.\d+)?(?:m|h|%) (?:limit|target|goal) of \d", re.I)
+
 def false_claim(text: str, facts: dict):
     lateness = facts.get("lateness") or {}
     streak = lateness.get("recorded_days_late_in_a_row")
     for s in re.split(r"(?<=[.!?])\s+", text):
+        if DOUBLE_LIMIT.search(s):
+            return "give the limit once: value first, then how far it is over or under"
         if wrong_shift(s, facts):
             return "the shift times are planned_start and planned_end; arrived and left are when the person worked"
         if problem := wrong_break(s, facts) or wrong_idle_change(s, facts):

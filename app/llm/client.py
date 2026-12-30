@@ -5,6 +5,8 @@ from app import config as cfg
 from app.llm import usage
 from app.facts.builder import alert_sentence
 from app.validate.numbers import keep_good
+from app.validate import repeats
+from app.validate.wording import plain
 from app.validate.schema import measures_of, met_named, Alert, Insights, Overview, Day, Hours, Sections, BreakTips, Alerts, checker, problems, trimmed, unused_fields, required_fields, CLOSING_LISTS
 
 RULES = """You write a daily work report that an employee and their manager will read.
@@ -15,6 +17,8 @@ How to read the facts (the same shape for every person and day):
 - value is today's figure, goal is what it is judged against, result says whether the goal was met.
 - history is the earlier figure, named by the days it covers. today_is already compares today with it.
   Without history there is no comparison to make.
+- The person reads this report. Never write "I", "we", "my", "the user" or "the employee".
+  Start with the work or the figure, for example "Worked 8h 30m, 30m over the 8h 0m expected."
 - A name describes exactly its own value. Do not turn it into something wider or narrower.
 - A goal met is good, even when the figure is below the earlier average. Never present it as a problem.
   A goal missed is still a problem, even when the figure is better than before.
@@ -66,14 +70,15 @@ Return only JSON that matches the schema."""
 
 INSIGHTS = """From the window titles, give up to 4 short work themes. Return only JSON that matches the schema."""
 
-SUMMARY = """executive_summary: 3 or 4 items, each one short sentence, in this order. State each fact only once.
+SUMMARY = """executive_summary: 2 items, each one short sentence, in this order. State each fact only once.
 1. active against expected_active, with productive_time and non_work_time. Add overtime only if it is given.
 2. main_task and what the work was. Do not only list apps.
-3. longest_continuous_stretch, as the longest uninterrupted work period, with its length, from and to.
-4. main_risk, in your own words. Leave this item out when there is no main_risk."""
+Do not mention the longest work period, risks, lateness or leaving early; those lines are added separately."""
 
 METRICS = """metrics_headline and metrics_note: how the measures stand against their goals, and what to fix first.
-metrics_note is at most 2 sentences about what matters most. Do not list every measure."""
+metrics_note is at most 2 sentences about what matters most. Do not list every measure.
+One measure per clause, in this order: name, value, then the gap copied from result, for example
+"Idle time outside breaks was 52m, 22m over the 30m limit." Never add words after the limit or target figure."""
 
 PROGRESS = """progress_note: worked against expected time, late days and short days for the week and month."""
 
@@ -84,7 +89,10 @@ DAY = """day_headline and day_note: the shape of the day only: arrival, leaving,
 
 ACTIVITIES = """activities_headline and activities_note: which apps the time went to, and what changed against
 earlier days. Do not mention tasks, AI tools or lateness. apps lists only the largest apps; apps_used is how
-many were used."""
+many were used.
+work_apps and non_work_apps rank each app by that part of its time only. Speak about work using work_apps and
+about non-work using non_work_apps. An app in both is mixed: never call its total work or non-work, and never
+drop its work part. history of a mixed app compares its total time, so say total."""
 
 AI_USE = """apps_headline and apps_note: AI tool use only. When the total is 0m, say only that no AI tool was detected."""
 
@@ -100,7 +108,10 @@ pick first. A task with only a missing due date needs a date; do not say to prio
 empty. Never say there are no open tasks. If nothing separates the tasks, say what information is missing."""
 
 CLOSING = """Write the closing notes: strengths, improve, action.
-Up to 3 short points each, most meaningful first.
+Short points, most meaningful first. strengths: up to 3. improve: one point for every separate problem.
+action: one step for every improve point. Never write two points about the same thing: active time and attendance
+are one point; leaving and left early are one point; arrival and late are one point; idle time and idle outside
+breaks are one point.
 Try to find something for each list, using only the facts.
 
 strengths
@@ -183,8 +194,7 @@ TIMES = ("day_type", "planned_start", "planned_end", "arrived", "left", "arrived
 PARTS = {
     Overview: [
         (("executive_summary",), ("name", "date", "day_type", "active", "expected_active", "overtime", "productive_time",
-                                  "non_work_time", "main_task", "main_apps", "window_titles",
-                                  "longest_continuous_stretch", "main_risk"), SUMMARY),
+                                  "non_work_time", "main_task", "main_apps", "window_titles"), SUMMARY),
         (("metrics_headline", "metrics_note"), TIMES + ("measures", "measure_counts"), METRICS),
         # UNPLUGGED (Progress & Punctuality, Your Rank)
         # (("progress_note",), ("week", "month", "recorded_days_this_month", "lateness", "earlier_history"), PROGRESS),
@@ -315,6 +325,16 @@ def uncovered(improve, facts):
     return [t for t, a in (facts.get("alerts") or {}).items()
             if t in COVERED and a.get("level") == "High" and not re.search(COVERED[t], text, re.I)]
 
+def closing_notes(out, facts):
+    """Missed goals and their actions come from code, so none is lost or repeated."""
+    measures = measures_of(facts)
+    improve, action = repeats.closing(measures, facts.get("alerts"), out.get("improve"), out.get("action"))
+    strong = repeats.strengths([x for x in out.get("strengths") or [] if x != "Nothing notable for this day."],
+                               measures, facts.get("day_result", {}).get("planned_start"))
+    out["improve"] = improve or ["No target was missed today."]
+    out["action"] = action or ["Nothing notable for this day."]
+    out["strengths"] = strong or ["Nothing notable for this day."]
+
 def write(model, facts):
     """Every field of the model. Failing sentences are removed; None if nothing is left."""
     out = dict.fromkeys(model.model_fields)
@@ -341,13 +361,23 @@ def write(model, facts):
             if k in found:
                 logging.warning("AI field trimmed: %s | reason: %s | text: %r", k, found[k], v)
                 v = trimmed(v, facts, k) if v else None
-            if k == "executive_summary" and v: v = v[:4]
+            if k == "executive_summary":
+                v = [x for x in v or [] if not re.search(r"\blongest\b", x, re.I)][:2]
+                v += [facts[x] for x in ("stretch_line", "main_risk") if facts.get(x)]
+                v = v or None
             if k == "improve":
                 v = (v or []) + [alert_sentence(t, facts["alerts"][t]) for t in uncovered(v or [], facts)]
+                v = repeats.unique(v)
             if k == "metrics_note" and v: v = " ".join(re.split(r"(?<=[.!?])\s+", v)[:2])
+            if k == "trend" and v:
+                limit = facts.get("trend", {}).get("patterns", {}).get("idle_limit")
+                if limit and "idle" in v.lower():
+                    v = re.sub(r"\bthe (idle[- ](?:time )?)?limit\b(?! of)", f"the {limit} limit", v)
             # The model answered but had nothing for a closing list.
             if model is Sections and k in CLOSING_LISTS and not v:
                 missed = any(str(m.get("result", "")).startswith("goal missed") for m in measures_of(facts))
                 v = ["No target was missed today." if k == "improve" and measures_of(facts) and not missed else "Nothing notable for this day."]
             out[k] = v
-    return out
+    if model is Sections and measures_of(facts):
+        closing_notes(out, facts)
+    return {k: [plain(x) for x in v] if isinstance(v, list) else plain(v) for k, v in out.items()}

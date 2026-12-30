@@ -54,7 +54,7 @@ def test_the_summary_is_sent_every_fact_it_is_asked_to_state(monkeypatch):
         return None
     monkeypatch.setattr(client, "ask", fake)
     wanted = {"active", "expected_active", "productive_time", "non_work_time", "main_task",
-              "longest_continuous_stretch", "main_risk", "overtime"}
+              "overtime"}
     client.write(Overview, dict(dict.fromkeys(wanted, "x"), rank=None))
     assert wanted <= seen["executive_summary"]
 
@@ -71,3 +71,11 @@ def test_trend_does_not_call_a_met_goal_a_concern():
     facts = dict(day_result=dict(measures=[dict(name="Attendance", result="goal met")]))
     assert field_claim("trend", "Attendance is a concern.", facts)
     assert not field_claim("trend", "Attendance dipped but is no concern.", facts)
+
+def test_code_writes_the_summary_risk_line(monkeypatch):
+    monkeypatch.setattr(client, "ask", lambda *a, **k: {"executive_summary": ["A.", "B.", "C."]}
+                        if next(iter(a[2].model_fields)) == "executive_summary" else None)
+    out = client.write(Overview, dict(stretch_line="Longest was 2h.", rank=None,
+                                      main_risk="Left at 18:29, 31m before the 19:00 end time."))
+    assert out["executive_summary"] == ["A.", "B.", "Longest was 2h.", "Left at 18:29, 31m before the 19:00 end time."]
+    assert out["executive_summary"][-1] == "Left at 18:29, 31m before the 19:00 end time."

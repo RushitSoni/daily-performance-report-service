@@ -49,10 +49,12 @@ def figures(a: Ask, ask_model=False):
     try: r = db(run)
     except IndexError: raise HTTPException(404, "Employee not found.")
     if r["status"] == "ok":  # outside db(): the model call must not hold a connection
+        # Work / Non-work labels come first, so the scores are judged on the same split the page shows.
+        split = worksplit.get(r.pop("activity_entries"), ask_model)
+        worksplit.add_to(r["score_facts"], split)
         scores.apply(r, scores.get((a.employee_id, a.date), r, ask_model))
         r.pop("score_facts")
-        items = r.pop("activity_entries")
-        worksplit.apply(r, worksplit.get(items, ask_model))
+        worksplit.apply(r, split)
         r["rank_summary"] = rank_summary(r, config.WORK_TARGET)
         r["metric_rows"] = metric_rows(r, config.TARGETS)
     return r
