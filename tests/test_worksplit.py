@@ -36,3 +36,22 @@ def test_an_empty_tab_is_work_without_asking(monkeypatch):
     monkeypatch.setattr(worksplit.llm, "ask", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked")))
     s = worksplit.get(worksplit.entries([piece(0, 2, "New Tab (web) : New Tab - Google Chrome")], {}, "Dev"), True)
     assert (s["work_min"], s["non_min"]) == (2, 0)
+
+def test_context_from_the_database():
+    tasks = {1: dict(task_title="testing task", project_name="Time Keeper", description="<p>check&nbsp;capture</p>")}
+    row = piece(0, 2, "Acme Shop (web) : Acme Shop - Google Chrome")
+    row[2]["task_id"] = 1
+    x = worksplit.entries([row], tasks, "PHP", ["AcmeShop Backend", "Other"])[0]
+    assert x["key"][1] == "Time Keeper: testing task"
+    assert (x["note"], x["product"]) == ("check capture", "AcmeShop")
+    assert worksplit.person("HR", "SEO") == "HR (SEO)" and worksplit.person("PHP", "PHP Developer") == "PHP"
+
+def test_project_names_match_whole_words_only():
+    found = worksplit.products(["Server"])
+    assert worksplit.product_in("SQL Server docs", found) == "Server"
+    assert not worksplit.product_in("Serverless guide", found)
+
+def test_any_browser_empty_tab_needs_no_model():
+    for t in ("chrome://newtab (web) : chrome://newtab - Google Chrome", "edge://newtab (web) : edge://newtab - Microsoft Edge"):
+        assert worksplit.BLANK.search(t)
+    assert not worksplit.BLANK.search("Newtable guide (web) : Newtable guide - Google Chrome")

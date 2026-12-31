@@ -367,7 +367,8 @@ def build(c, user, day, categories=None):
         # UNPLUGGED (Your Rank). To restore, uncomment the next line and delete "rank=None".
         # rank=safe(lambda: rankings(c, user, day, week, month, figures)),
         rank=None,
-        activity_entries=worksplit.entries(f["pieces"], tasks, dept),
+        activity_entries=worksplit.entries(f["pieces"], tasks, worksplit.person(dept, me.get("role")),
+                                           safe(lambda: q.project_names(c)) or ()),
         score_facts=scores.facts(f, tasks, dept), scorable=f["scorable"],
         employee=name, date=day, status="ok",
         recent_days=[dict(date=str(x["first"].date()), active_min=mins(x["active"]), idle_min=x["after_break"], late_min=x["late"])

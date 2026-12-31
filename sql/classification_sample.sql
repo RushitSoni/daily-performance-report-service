@@ -56,10 +56,12 @@ picked AS (  -- web up to 70%, app up to 30%; if one runs out, the other fills t
   FROM by_kind k JOIN quota q ON q.department = k.department
 )
 SELECT p.department, p.user_id, p.date, p.kind, p.title,
-       COALESCE(tm.task_title, 'No task selected') AS task,
+       tm.task_title AS task, tm.description, pr.project_name AS project, ro.name AS role,
        IF(p.prev_title = p.title, '', LEFT(COALESCE(p.prev_title, ''), 80)) AS before_title,
        IF(p.next_title = p.title, '', LEFT(COALESCE(p.next_title, ''), 80)) AS after_title,
-       p.total_seconds AS seconds
+       p.seconds AS seconds
 FROM picked p LEFT JOIN task_manages tm ON tm.id = p.task_id
+  LEFT JOIN projects pr ON pr.id = tm.project_id
+  JOIN members me ON me.id = p.user_id LEFT JOIN roles ro ON ro.id = me.role_id
 WHERE p.pick_no <= p.total
 ORDER BY p.department, p.mix;

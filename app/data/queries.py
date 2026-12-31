@@ -24,7 +24,8 @@ def activity(c, user, start, end):
 #: Get basic information about one employee.
 #Why [0]? Remember, _all() always returns a list. Even if SQL returns just one employee
 def member(c, user):
-    return _all(c, "SELECT id, first_name, last_name, department_id FROM members WHERE id=:u", u=user)[0]
+    return _all(c, """SELECT m.id, m.first_name, m.last_name, m.department_id, r.name AS role
+      FROM members m LEFT JOIN roles r ON r.id=m.role_id WHERE m.id=:u""", u=user)[0]
 
 def department(c, dept):
     r = _all(c, "SELECT name FROM departments WHERE id=:d", d=dept)
@@ -72,8 +73,11 @@ def logged_breaks(c, user, start, end):
 
 #returns a dictionary of dictionaries, not a list
 def tasks(c):
-    return {r["id"]: r for r in _all(c, """SELECT t.id, t.task_title, t.priority, t.status, t.target_date, p.project_name
+    return {r["id"]: r for r in _all(c, """SELECT t.id, t.task_title, t.priority, t.status, t.target_date, t.description, p.project_name
       FROM task_manages t LEFT JOIN projects p ON p.id=t.project_id""")}
+
+def project_names(c):
+    return [r["project_name"] for r in _all(c, "SELECT project_name FROM projects WHERE deleted_at IS NULL")]
 
 #Fetch tasks assigned to a particular employee that are not completed or closed.
 #status NOT IN ('done','closed'), puts tasks with an actual target date before tasks whose target date is NULL.

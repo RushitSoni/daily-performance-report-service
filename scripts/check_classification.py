@@ -29,11 +29,12 @@ COLS = ["date", "employee_id", "department", "task", "title", "seconds", "before
 def load_days(min_titles):
     """The busy days, prepared exactly as the report prepares them."""
     with create_engine(config.DB_URL).connect() as c:
-        tasks, out = q.tasks(c), []
+        tasks, names, out = q.tasks(c), q.project_names(c), []
         for row in c.execute(BUSY, {"n": min_titles}).fetchall():
             user, day = row.user_id, row.date
-            dept = q.department(c, q.member(c, user)["department_id"])
-            items = w.entries(pieces(q.activity(c, user, day, day)), tasks, dept)
+            me = q.member(c, user)
+            dept = w.person(q.department(c, me["department_id"]), me["role"])
+            items = w.entries(pieces(q.activity(c, user, day, day)), tasks, dept, names)
             out.append((user, str(day), items))
     return out
 
@@ -41,15 +42,17 @@ SAMPLE = ROOT / "sql" / "classification_sample.sql"
 
 def load_sample():
     """The fixed sample, grouped by department into batches of the app's size.
-    Each unit is (department, batch number, items), in the place of (employee, date, items)."""
+    Each unit is (department and role, batch number, items), in the place of (employee, date, items)."""
     sql = SAMPLE.read_text(encoding="utf-8").strip().rstrip(";")
     with create_engine(config.DB_URL).connect() as c:
         # no_parameters: the query's own % and : are not placeholders.
         rows = c.execution_options(no_parameters=True).exec_driver_sql(sql).mappings().all()
+        known = w.products(q.project_names(c))
     groups = {}
     for r in rows:
-        groups.setdefault(r["department"], []).append(dict(
-            key=(r["department"], r["task"], r["title"]), sec=float(r["seconds"] or 0),
+        dept, task = w.person(r["department"], r["role"]), w.task_label(r["project"], r["task"])
+        groups.setdefault(dept, []).append(dict(
+            key=(dept, task, r["title"]), note=w.note(r["description"]), product=w.product_in(r["title"], known), sec=float(r["seconds"] or 0),
             before=r["before_title"], after=r["after_title"], user=r["user_id"], date=str(r["date"])))
     return [(dept, n // w.BATCH_ITEMS + 1, items[n:n + w.BATCH_ITEMS])
             for dept, items in groups.items() for n in range(0, len(items), w.BATCH_ITEMS)]
@@ -160,8 +163,8 @@ def main():
         print(f"{len(days)} busy employee-days found")
     if args.limit: days = days[:args.limit]
 
-    # A new folder whenever the prompt or model changes, so runs are never mixed.
-    tag = hashlib.sha1((w.PROMPT + config.MODEL + (SAMPLE.read_text(encoding="utf-8") if args.sample else "")).encode()).hexdigest()[:8]
+    # A new folder whenever the labelling code or model changes, so runs are never mixed.
+    tag = hashlib.sha1((Path(w.__file__).read_text(encoding="utf-8") + config.MODEL + (SAMPLE.read_text(encoding="utf-8") if args.sample else "")).encode()).hexdigest()[:8]
     folder = ROOT / "test_results" / f"{'sample_' if args.sample else ''}{re.sub(r'[^A-Za-z0-9.]+', '-', config.MODEL)}_{tag}"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "prompt.txt").write_text(w.PROMPT, encoding="utf-8")
