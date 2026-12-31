@@ -9,3 +9,6 @@ __pycache__/
 *.sql
 !sql/*.sql
 *.zip
+
+# classification test output holds employees' window titles
+test_results/
