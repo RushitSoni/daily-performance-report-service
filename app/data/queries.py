@@ -16,7 +16,10 @@ def activity(c, user, start, end):
       SELECT date, time, seconds, endTime, task_id, projectId, ActivityDetails AS details,
              mic_active AS mic, cam_active AS cam,
              COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs,
-             COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0) AS typed
+             COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0) AS typed,
+             COALESCE(keyboardinputcount,0) AS kb, COALESCE(mouseclickcount,0) AS clicks,
+             COALESCE(mousescrollcount,0) AS scrolls, task_description AS activity_note,
+             mic_app, is_suspicious AS suspicious, flag_reasons AS flags
       FROM store_activity_level
       WHERE appuserId=:u AND date BETWEEN :s AND :e AND time IS NOT NULL
       ORDER BY time, id""", u=user, s=start, e=end)

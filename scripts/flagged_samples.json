@@ -20,7 +20,7 @@
   "after": "TrackerTesting_Staging (web) : TrackerTesting_Staging - Google Sheets - Google C"
  },
  {
-  "expected": "non_work",
+  "expected": "work",
   "department": "Designer",
   "activity": "Kodiakbet (web) : Kodiakbet - Google Chrome",
   "task": "Other: Ice berger",
@@ -30,7 +30,7 @@
   "after": "HRVMS-WisdomAI | Edit Task Details (web) : HRVMS-WisdomAI | Edit Task Details - "
  },
  {
-  "expected": "non_work",
+  "expected": "work",
   "department": "Interns Department (Interns)",
   "activity": "Kodiakbet (web) : Kodiakbet - Google Chrome",
   "task": "test project: us birth rate predictor",
@@ -40,7 +40,7 @@
   "after": "Microsoft Visual Studio 2022 (app) : SpaculusWorkTracker (Running) - WorkTracker"
  },
  {
-  "expected": "non_work",
+  "expected": "work",
   "department": ".net",
   "activity": "Kodiakbet (web) : Kodiakbet - Google Chrome",
   "task": "Spaculus Web Tracker new: testing task",
@@ -50,7 +50,7 @@
   "after": ""
  },
  {
-  "expected": "non_work",
+  "expected": "work",
   "department": ".net",
   "activity": "CoachTK (web) : CoachTK - AI Coaching with Terry Kim - Google Chrome",
   "task": "Spaculus Web Tracker new: testing task",
