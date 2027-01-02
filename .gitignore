@@ -12,3 +12,6 @@ __pycache__/
 
 # classification test output holds employees' window titles
 test_results/
+
+# saved title labels and your corrections
+/data/

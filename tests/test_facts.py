@@ -50,8 +50,8 @@ def test_a_dropped_field_does_not_break_the_check():
 
 def test_missed_goals_and_wrong_causes_are_removed():
     from app.validate.schema import trimmed
-    facts = dict(day_result=dict(measures=[dict(name="Efficiency", result="goal missed: 21.2% short")]))
-    assert trimmed(["Focus was high.", "Efficiency is at a low level."], facts, "strengths") == ["Focus was high."]
+    facts = dict(day_result=dict(measures=[dict(name="Activity Score", result="goal missed: 21.2% short")]))
+    assert trimmed(["Focus was high.", "Activity score is at a low level."], facts, "strengths") == ["Focus was high."]
     assert trimmed("The shift was missed. Work began late.", facts, "improve") == "Work began late."
 
 def test_each_section_sees_only_its_own_facts(monkeypatch):

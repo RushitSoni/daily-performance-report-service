@@ -11,7 +11,8 @@ from app.data import queries as q
 from app.metrics import breaks as br
 from app.facts.builder import (alerts_input, closing_input, hours_input, day_facts, idle_pattern, metric_rows, overview_facts,
                                 rank_summary)
-from app.llm import client as llm, scores, usage, worksplit
+from app.llm import client as llm, usage, worksplit
+from app.metrics import scores
 from app.metrics.report import build
 from app.validate.schema import BreakTips, Day, Hours, Overview, Sections
 
@@ -49,11 +50,10 @@ def figures(a: Ask, ask_model=False):
     try: r = db(run)
     except IndexError: raise HTTPException(404, "Employee not found.")
     if r["status"] == "ok":  # outside db(): the model call must not hold a connection
-        # Work / Non-work labels come first, so the scores are judged on the same split the page shows.
+        # Labels come first. Scores are calculated from them on every request, so a changed setting applies at once.
         split = worksplit.get(r.pop("activity_entries"), ask_model)
-        worksplit.add_to(r["score_facts"], split)
-        scores.apply(r, scores.get((a.employee_id, a.date), r, ask_model))
-        r.pop("score_facts")
+        scores.apply(r, scores.compute(r.pop("score_input"), split, ask_model))
+        if split: split.pop("by_key")  # used for the scores only, and not sent to the page
         worksplit.apply(r, split)
         r["rank_summary"] = rank_summary(r, config.WORK_TARGET)
         r["metric_rows"] = metric_rows(r, config.TARGETS)
@@ -74,7 +74,7 @@ def reports(a: Ask):
 
 @router.post("/reports/scores")
 def report_scores(a: Ask):
-    """The same figures with productivity, focus and efficiency scored by the model."""
+    """The same figures after the model has labelled any new activity, with the scores."""
     with usage.track("scores", (a.employee_id, a.date)): return figures(a, ask_model=True)
 
 @router.post("/reports/text/{group}")

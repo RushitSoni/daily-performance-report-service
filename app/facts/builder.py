@@ -13,7 +13,7 @@ def hm(m):
 
 def clock(m):
     if m is None: return None
-    m = round(m)
+    m = round(m) % 1440  # a night shift ends past 24:00
     return f"{m // 60:02d}:{m % 60:02d}"
 
 def hour_range(h):
@@ -72,7 +72,7 @@ def metric_rows(r, targets):
     add(IDLE_OUTSIDE, k["idle_after_break_min"], a["after_break"], lim["idle"], mins_, False, mins_)
     for name, key in (("Productivity", "productivity"), ("Focus", "focus")):
         add(name, k[key]["today"], k[key]["avg_7"], targets[key], pct, True, pct)
-    add("Efficiency", v["efficiency"], a["efficiency"], targets["efficiency"], pct, True, pct)
+    add("Activity Score", v["efficiency"], a["efficiency"], targets["efficiency"], pct, True, pct)
     add("Idle Time", k["idle"]["today"], k["idle"]["avg_7"], k["idle"]["today"] - k["idle_after_break_min"] + lim["idle"], mins_, False, mins_)
     full = [h for h in r["hours"] if h["available_min"] >= 60] or r["hours"]
     best = max(full, key=lambda h: h["pct"])
@@ -336,7 +336,7 @@ SENTENCES = dict(
     short_hours="Active time was {value} against {limit} expected.",
     early_leave="Left {value} before the planned end.",
     low_productivity="Productivity was {value} against a {limit} target.",
-    low_efficiency="Efficiency was {value} against a {limit} target.",
+    low_efficiency="Activity score was {value} against a {limit} target.",
     overdue_tasks="Overdue tasks: {value}.",
     undated_tasks="Open tasks without a due date: {value}.")
 
@@ -420,7 +420,8 @@ def standouts(r):
     k = r["key_metrics"]
     values = dict(productivity=k["productivity"]["today"], focus=k["focus"]["today"],
                   efficiency=r["day_values"]["efficiency"])
-    out = [f"{n.title()} {v}%" for n, v in values.items() if v is not None and v >= STANDOUT[n]]
+    shown = dict(efficiency="Activity Score")
+    out = [f"{shown.get(n, n.title())} {v}%" for n, v in values.items() if v is not None and v >= STANDOUT[n]]
     # Attendance stops at 100%, so extra time is judged on its own.
     over, expected = k.get("overtime_min") or 0, k.get("expected_min") or 0
     if expected and over >= OVERTIME_SHARE * expected: out.append(f"{hm(over)} of overtime")

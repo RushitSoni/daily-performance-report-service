@@ -1,4 +1,5 @@
 """All SQL lives here. Nothing here changes data."""
+from datetime import datetime, time
 from sqlalchemy import text  #SQLAlchemy's text() tells SQLAlchemy that the supplied string is a SQL query.
 from app.metrics.schedule import Calendar
 
@@ -19,10 +20,17 @@ def activity(c, user, start, end):
              COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0) AS typed,
              COALESCE(keyboardinputcount,0) AS kb, COALESCE(mouseclickcount,0) AS clicks,
              COALESCE(mousescrollcount,0) AS scrolls, task_description AS activity_note,
-             mic_app, is_suspicious AS suspicious, flag_reasons AS flags
+             mic_app, is_suspicious AS suspicious, flag_reasons AS flags,
+             (keyboardinputcount IS NOT NULL OR mouseclickcount IS NOT NULL OR mousescrollcount IS NOT NULL) AS has_input
       FROM store_activity_level
       WHERE appuserId=:u AND date BETWEEN :s AND :e AND time IS NOT NULL
       ORDER BY time, id""", u=user, s=start, e=end)
+
+def flagged_blocks(c, user, day):
+    """Blocks the tracker raised for review. day is returned as that day's midnight."""
+    rows = _all(c, """SELECT suspicious_date, block_start, block_end, duration_minutes, status
+      FROM suspicious_members_log WHERE appuserId=:u AND suspicious_date=:d""", u=user, d=day)
+    return [dict(r, day=datetime.combine(r["suspicious_date"], time())) for r in rows]
 
 #: Get basic information about one employee.
 #Why [0]? Remember, _all() always returns a list. Even if SQL returns just one employee
@@ -41,6 +49,7 @@ def activity_all(c, start, end):
     """Activity of every member between two dates."""
     return _all(c, """
       SELECT appuserId AS user_id, date, time, seconds, endTime, task_id, ActivityDetails AS details,
+             mic_active AS mic, cam_active AS cam,
              COALESCE(keyboardinputcount,0)+COALESCE(mouseclickcount,0)+COALESCE(mousescrollcount,0) AS inputs
       FROM store_activity_level
       WHERE date BETWEEN :s AND :e AND time IS NOT NULL

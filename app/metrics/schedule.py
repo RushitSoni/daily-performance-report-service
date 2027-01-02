@@ -108,8 +108,11 @@ class Calendar:
             kinds = {l["duration"] for l in leaves}
             middle = halves(parts)
             off_halves = {k for k in ("first_half", "second_half") if k in kinds}
+            # "half_day" does not say which half, so half is owed and no hours are cut.
+            if kinds == {"half_day"}: share, label = share * 0.5, "Half Day Leave"
             # Anything that is not a part-day leave (full_day, older numeric values) is a full day.
-            if not kinds or kinds - {"first_half", "second_half", "specific_time"} or len(off_halves) == 2:
+            if kinds == {"half_day"}: pass
+            elif not kinds or kinds - {"first_half", "second_half", "specific_time"} or len(off_halves) == 2:
                 share, label = 0.0, "Leave"
             else:
                 owed = length(parts)

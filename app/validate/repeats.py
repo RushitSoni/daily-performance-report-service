@@ -7,8 +7,8 @@ TOPICS = dict(
     leaving=r"\bleft\b|\bleav(e|ing)\b|\b(planned|shift) end\b|\bend time\b|\bfull shift\b",
     arrival=r"\barriv|\blate\b",
     idle=r"\bidle\b",
-    low_hours=r"\blow(est)? (activity|hour)|\bactivity\b[^.]*\b(under|below)\b",
-    productivity=r"\bproductivity\b", focus=r"\bfocus\b(?! on)", efficiency=r"\befficiency\b",
+    low_hours=r"\blow(est)? (activity(?! score)|hour)|\bactivity\b(?! score)[^.]*\b(under|below)\b",
+    productivity=r"\bproductivity\b", focus=r"\bfocus\b(?! on)", efficiency=r"\bactivity score\b",
     overdue=r"\boverdue\b", undated=r"\bdue date\b")
 
 # Topics that are not measures: the model's wording is kept for these.
@@ -70,10 +70,10 @@ def problem_points(measures):
         value, gap, note = m[idle]
         label = "Idle time outside breaks" if idle == "Idle Outside Breaks" else "Idle time"
         out.append(("idle", f"{label} was {value}, {gap}{note}."))
-    for name in ("Productivity", "Focus", "Efficiency"):
+    for name, topic in (("Productivity", "productivity"), ("Focus", "focus"), ("Activity Score", "efficiency")):
         if name in m:
             value, gap, note = m[name]
-            out.append((name.lower(), f"{name} was {value}, {gap}{note}."))
+            out.append((topic, f"{name} was {value}, {gap}{note}."))
     return out
 
 def closing(measures, alerts, improve, action):

@@ -11,7 +11,7 @@ def row(h, m, secs, details="Code (app) : x", task=1):
 def test_day_figures():
     rows = [row(9, 0, 600), row(9, 5, 600), row(9, 15, 600, "Idle (app) :"), row(9, 30, 600, task=2)]
     f = day_figures(rows, timedelta(hours=9), timedelta(hours=18), 2)
-    assert (f["active"], f["idle"], f["focus"]) == (1500, 900, None)  # the model scores focus
+    assert (f["active"], f["idle"], f["focus"]) == (1500, 900, None)  # scored later from the labels
 
 def test_app_name():
     assert app_name("PHP (web) : PHP - Google Chrome") == "Google Chrome"

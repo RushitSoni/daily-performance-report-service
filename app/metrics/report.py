@@ -30,11 +30,26 @@ def app_name(d):
 def mins(s): return round(s / 60)
 def clock(t): return t.strftime("%H:%M")
 
-def pieces(rows):
+def countable(rows, meeting_max, idle_min):
+    """Rows that count as active time. A call (mic or camera) without keyboard or mouse counts for
+    up to meeting_max minutes at a stretch, including rows the tracker marked idle.
+    meeting_max is None when the setting is empty: no limit, and idle rows stay idle."""
+    used, last = 0, None
+    for r in rows:
+        call = bool(r.get("mic") or r.get("cam"))
+        if last and (r["time"] - last).total_seconds() >= idle_min * 60: used = 0
+        last = r.get("endTime") or r["time"] + timedelta(seconds=r.get("seconds") or 0)
+        if call and not r.get("inputs"):
+            if meeting_max is not None and used >= meeting_max * 60: continue
+            used += r.get("seconds") or 0
+        else: used = 0
+        if is_idle(r) and not (call and meeting_max is not None): continue
+        yield r
+
+def pieces(rows, meeting_max=None, idle_min=2):
     """Work rows as (start, end, row), each second counted once."""
     out, covered = [], None
-    for r in rows:
-        if is_idle(r): continue
+    for r in countable(rows, meeting_max, idle_min):
         start = r["time"]
         end = r["endTime"] or start + timedelta(seconds=r["seconds"] or 0)
         if covered: start = max(start, covered)
@@ -121,11 +136,11 @@ def min_active(plan, default_hours):
     owed = full_day(plan["normal"]) * plan["share"] if plan["parts"] else 0
     return (owed or full_day([default_hours])) * config.MIN_SCORE_SHARE
 
-def day_figures(rows, start_at, end_at, idle_min, plan=None):
+def day_figures(rows, start_at, end_at, idle_min, plan=None, meeting_max=None):
     """start_at, end_at: the usual hours. plan: what this day owes (schedule.Calendar.plan)."""
     default_hours = (start_at, end_at)
     plan = plan or dict(share=1.0, label=None, parts=[default_hours], normal=[default_hours], away=[])
-    p = pieces(rows)
+    p = pieces(rows, meeting_max, idle_min)
     if not p: return None
     first, last, active = p[0][0], p[-1][1], secs(p)
     day = first.date()
@@ -154,14 +169,32 @@ def day_figures(rows, start_at, end_at, idle_min, plan=None):
         overtime=max(0, active - expected) if expected > 0 else 0,
         productivity=None, scorable=active >= least,
         min_active=least, scheduled=scheduled, label=plan["label"], free=free,
+        share=plan["share"], idle_min=idle_min,
         focus=None, efficiency=None,
-        arrive_min=first.hour * 60 + first.minute, leave_min=last.hour * 60 + last.minute,
+        # Counted from the day's own midnight, so a night shift can end past 24:00.
+        arrive_min=first.hour * 60 + first.minute, leave_min=int((last - midnight).total_seconds() // 60),
         breaks=breaks, windows=windows, after_break=mins(idle - sum(s for _, s in breaks.values())),
         shift_start=int(start_at.total_seconds() // 60) if scheduled else first.hour * 60 + first.minute,
         shift_end=int(end_at.total_seconds() // 60) if scheduled else last.hour * 60 + last.minute)
 
 # A partial hour shorter than this is too small to judge or compare.
 COMPARE_MIN = 15
+
+NIGHT_EXTRA = timedelta(hours=2)  # work this long after a night shift still belongs to it
+
+def by_shift_day(rows, plan_of, until):
+    """{day: rows}. After a shift that runs past midnight, the early rows of the next date belong to it."""
+    out, ends = defaultdict(list), {}
+    for r in rows:
+        d = r["date"]
+        before = d - timedelta(days=1)
+        if before not in ends:
+            parts = plan_of(before)["parts"]
+            end = parts[-1][1] if parts else None
+            ends[before] = datetime.combine(before, time()) + end + NIGHT_EXTRA if end and end > timedelta(days=1) else None
+        if ends[before] and r["time"] < ends[before]: d = before
+        if d <= until: out[d].append(r)
+    return out
 
 def hours(f):
     out, h = [], f["first"].replace(minute=0, second=0, microsecond=0)
@@ -241,7 +274,8 @@ def build(c, user, day, categories=None):
     cats = categories or {}
     st, me = q.settings(c), q.member(c, user)
     global BREAK_MIN, GRACE_MIN, LOW, PEAK, IDLE_LIMIT_MIN, LUNCH_MIN, TEA_MIN
-    idle_min = st["idle_time"] or 2
+    idle_min = st["idle_time"] or 2  # 2 only when the setting is empty
+    meeting_max = st.get("meeting_idle_max_minutes")
     allowed = {("tea" if "tea" in b["name"].lower() else "lunch"): b["minutes"] for b in json.loads(st["breaks"] or "[]")}
     LUNCH_MIN, TEA_MIN = allowed.get("lunch", 45), allowed.get("tea", 15)
     BREAK_MIN = LUNCH_MIN + TEA_MIN
@@ -255,12 +289,11 @@ def build(c, user, day, categories=None):
     default_hours = (st["start_time"], st["end_time"])
 
     def figures(uid, rows_by_day, d):
-        return day_figures(rows_by_day[d], *default_hours, idle_min, cal.plan(uid, d))
+        return day_figures(rows_by_day[d], *default_hours, idle_min, cal.plan(uid, d), meeting_max)
 
     def by_day(uid, start):
-        g = defaultdict(list)
-        for r in q.activity(c, uid, start, day): g[r["date"]].append(r)
-        return g
+        rows = q.activity(c, uid, start, day + timedelta(days=1))
+        return by_shift_day(rows, lambda d: cal.plan(uid, d), day)
 
     name = f'{me["first_name"]} {me["last_name"]}'
     rows = by_day(user, since)
@@ -361,7 +394,7 @@ def build(c, user, day, categories=None):
         streak += 1
     main_task = group(f["pieces"], lambda r: r["task_id"])[0][0]
     main_apps = group([x for x in f["pieces"] if x[2]["task_id"] == main_task], lambda r: app_name(r["details"]))[:3]
-    from app.llm import scores, worksplit  # imported here: both use the helpers above
+    from app.llm import worksplit  # imported here: it uses the helpers above
     dept = safe(lambda: q.department(c, me["department_id"]))
     return dict(
         # UNPLUGGED (Your Rank). To restore, uncomment the next line and delete "rank=None".
@@ -369,7 +402,10 @@ def build(c, user, day, categories=None):
         rank=None,
         activity_entries=worksplit.entries(f["pieces"], tasks, worksplit.person(dept, me.get("role")),
                                            safe(lambda: q.project_names(c)) or ()),
-        score_facts=scores.facts(f, tasks, dept), scorable=f["scorable"],
+        score_input=dict(figures=f, tasks=tasks, scorable=f["scorable"], scheduled=f["scheduled"], label=f["label"],
+                         short_note=f"Not scored: less than {hm(mins(f['min_active']))} of active time.",
+                         flags=safe(lambda: q.flagged_blocks(c, user, day)) or []),
+        scorable=f["scorable"],
         employee=name, date=day, status="ok",
         recent_days=[dict(date=str(x["first"].date()), active_min=mins(x["active"]), idle_min=x["after_break"], late_min=x["late"])
                      for x in past + [f]],

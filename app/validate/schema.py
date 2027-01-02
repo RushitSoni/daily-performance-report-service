@@ -85,7 +85,7 @@ def wrong_shift(s: str, facts: dict) -> bool:
 SAID = {"Active Time": r"active (time|hours)", "Attendance": r"attendance", "Arrival": r"arrival",
         "Late": r"late (arrival|start)", "Leaving": r"leaving", "Idle Outside Breaks": r"idle outside breaks",
         "Idle Time": r"idle time", "Productivity": r"productivity", "Focus": r"focus(?! on)",
-        "Efficiency": r"efficiency"}
+        "Activity Score": r"activity score"}
 ALL_MET = re.compile(r"\ball (the )?other (metrics|measures|goals|targets)\b[^.,]*\b(met|on target)\b", re.I)
 IDLE_DURING = re.compile(r"\bidle\b[^.]*\bduring (a |the |their )?(tea|lunch)\b", re.I)
 BREAK_SPAN = re.compile(r"\b(lunch|tea)(?: break)? from (\d{1,2}:\d{2}) to (\d{1,2}:\d{2})", re.I)

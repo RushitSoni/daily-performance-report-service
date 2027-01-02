@@ -60,7 +60,7 @@ Limits that always apply:
   For comparisons, rely on the comparison the facts give; with no earlier figure there is no change to
   report, so never call it higher, lower or unchanged.
 - A task name is a title: quote it exactly and do not read its words as a description.
-- Productivity, focus and efficiency are scores out of 100 that are already decided. Never explain them with a formula.
+- Productivity, focus and activity score are scores out of 100 that are already decided. Never explain them with a formula.
 - Say above, higher or over only when the figure is greater than the one it is compared with, and below, lower
   or under only when it is smaller. Equal figures are "on" or "the same as". A goal "at least" is met at or
   above it; "at most" is met at or below it. Never contradict result. For clock times say earlier or later.
@@ -170,7 +170,7 @@ EXAMPLES = {
     "short_hours": ("High", "Short working hours", "Active time was 3h 5m against 8h expected."),
     "early_leave": ("Medium", "Left early", "Left 45m before the planned end."),
     "low_productivity": ("Medium", "Productivity below target", "Productivity was 41% against a 60% target."),
-    "low_efficiency": ("Medium", "Efficiency below target", "Efficiency was 38% against a 60% target."),
+    "low_efficiency": ("Medium", "Activity score below target", "Activity score was 38% against a 60% target."),
     "overdue_tasks": ("High", "Overdue tasks", "2 tasks are past their due date."),
     "undated_tasks": ("Low", "Tasks without due date", "3 open tasks have no due date."),
 }
@@ -260,7 +260,7 @@ def ask(system, data, model, reject=None):
 RAISED = dict(late_start=r"\blate\b|\barriv", idle_outside_breaks=r"\bidle\b", low_hours=r"\blow (activity|hour)|\bquiet hour",
               short_hours=r"\bactive (time|hours)\b|\battendance\b|\bshort (work(ing)? )?(day|hours)\b",
               early_leave=r"\bearly\b|\bleft\b", low_productivity=r"\bproductivity\b",
-              low_efficiency=r"\befficiency\b", overdue_tasks=r"\boverdue\b", undated_tasks=r"\bdue date|\bundated\b")
+              low_efficiency=r"\bactivity score\b", overdue_tasks=r"\boverdue\b", undated_tasks=r"\bdue date|\bundated\b")
 
 SHORTFALL = r"\bactive (time|hours)\b|\battendance\b|\b(work(ing|ed)?) (time|hours)\b|\bshort (work(ing)? )?day\b"
 
@@ -316,7 +316,7 @@ def insights(titles):
 COVERED = dict(late_start=r"\blate\b", idle_outside_breaks=r"\bidle\b",
                low_hours=r"\blow(est)?[- ](activity|hour)|\bactivity\b[^.]*\b(under|below|low)",
                short_hours=r"\bactive (time|hours)\b|\battendance\b|\bshort (work|hours|day)",
-               early_leave=r"\bleft\b|\bearly\b", low_productivity=r"\bproductivity\b", low_efficiency=r"\befficiency\b",
+               early_leave=r"\bleft\b|\bearly\b", low_productivity=r"\bproductivity\b", low_efficiency=r"\bactivity score\b",
                overdue_tasks=r"\boverdue\b", undated_tasks=r"\bdue date")
 
 def uncovered(improve, facts):

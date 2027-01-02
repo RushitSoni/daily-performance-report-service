@@ -115,10 +115,10 @@ function tidy(){document.querySelectorAll('.insight,.note-card').forEach(b=>b.hi
  document.querySelectorAll('#out section').forEach(s=>s.hidden=![...s.children].some(c=>c.tagName!='H2'&&!c.hidden&&c.textContent.trim()))}
 const past=r=>{const n=r.trend.days_in_average;return n==1?'Previous Day':n?n+'-Day Avg':'Past Avg'};
 function metricsSection(r){
- const shown=m=>r.scoring&&['Productivity','Focus','Efficiency'].includes(m.name)?'Scoring…':m.today;
+ const shown=m=>r.scoring&&['Productivity','Focus','Activity Score'].includes(m.name)?'Scoring…':m.today;
  return sec('Key Metrics',table(['Metric','Today','Target',past(r),'Change'],r.metric_rows.map(m=>[m.name,
   `<span class="${m.tone}">${esc(shown(m))}</span>`,esc(m.target),esc(m.avg),`<span class="${m.trend}">${esc(m.change)}</span>`]))
-  +`<p class="note">Today: green is on target, red is missed. Change: green is better, red is worse and off target.</p>${Object.entries(r.score_reasons||{}).filter(([,v])=>v).map(([k,v])=>`<p class="note"><b>${k[0].toUpperCase()+k.slice(1)}:</b> ${esc(v)}</p>`).join('')}${aiBox('metrics_headline','metrics_note')}`)}
+  +`<p class="note">Today: green is on target, red is missed. Change: green is better, red is worse and off target.</p>${Object.entries(r.score_reasons||{}).filter(([,v])=>v).map(([k,v])=>`<p class="note"><b>${k=='efficiency'?'Activity Score':k[0].toUpperCase()+k.slice(1)}:</b> ${esc(v)}</p>`).join('')}${aiBox('metrics_headline','metrics_note')}`)}
 function progressSection(r){
  const p=r.progress;
  const time=(title,x)=>{const n=x.expected_min?Math.round(100*x.worked_min/x.expected_min):0;
@@ -211,7 +211,7 @@ function breakSection(r){
  return sec('Break Tip',`<div class="brk-grid">${b.slots.map(slot).join('')}</div><p class="foot">Optional suggestion, based on ${b.days} recorded days in your last 4 weeks.</p>`)}
 const ALERTS={late_start:['Late Start','after shift start','grace'],idle_outside_breaks:['Idle Outside Breaks','idle','limit'],
  low_hours:['Low Activity'],short_hours:['Short Hours','active','expected'],early_leave:['Left Early','before shift end','limit'],
- low_productivity:['Low Productivity','score','target'],low_efficiency:['Low Efficiency','score','target'],
+ low_productivity:['Low Productivity','score','target'],low_efficiency:['Low Activity Score','score','target'],
  overdue_tasks:['Overdue Tasks','overdue','expected'],undated_tasks:['Tasks Without Due Date','undated','expected']};
 function alertTitle(a){
  const n=ALERTS[a.type][0];

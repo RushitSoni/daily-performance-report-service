@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta as td
-from app.llm import scores
 from app.metrics.report import day_figures
 from app.validate.schema import false_claim, field_claim
 
@@ -25,6 +24,3 @@ def test_idle_summary_is_not_only_a_figure():
     assert field_claim("idle_summary", "0m", facts)
     assert not field_claim("idle_summary", "There was no idle time.", facts)
 
-def test_overstated_share():
-    assert scores.OVERSTATED.search("Nearly all time is spent on development tools.")
-    assert not scores.OVERSTATED.search("Most time went to Android Studio.")

@@ -1,10 +1,11 @@
 # Daily Performance Report
 
-One page: pick an employee and a date, then Generate. Code calculates every number; a local model (Ollama) writes all the descriptive text. Code checks that text and hides any field that fails. Reports are not saved.
+One page: pick an employee and a date, then Generate. Code calculates every number and score; a local model (Ollama) labels new activity titles and writes the descriptive text. Code checks that text and hides any field that fails. Reports are not saved.
 
 ## 1. Install (once)
 - Python 3.10 or newer, MariaDB or MySQL, [Ollama](https://ollama.com), Git.
 - Ollama 0.21.1 or newer, then `ollama pull gemma4:26b` and check the name with `ollama list`.
+- `ollama pull nomic-embed-text` (title similarity and task match).
 
 ## 2. Database
 1. Use your existing database. To load a dump instead, create an empty database and import it: `mysql -u root -p your_db < dump.sql`
@@ -22,6 +23,7 @@ Open http://127.0.0.1:8000 . Without Ollama the figures still show, without the 
 ## 4. Check it
 - `pip install pytest && python -m pytest -q`
 - Pick user 304, 2026-07-07: active 8h 43m, arrival 09:48, not late (company hours 10:00 to 19:00).
+- `python scripts/score_days.py --limit 30` writes the scores of recent days to a CSV, to compare with your own ranking.
 - Time 10 reports and adjust `LLM_TIMEOUT` in `.env`.
 
 ## 5. GitHub
@@ -49,7 +51,10 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - One verdict for every judged figure: met and better = Good; met and worse = On target, no concern; missed and better = Improving, still short; missed and not better = Needs attention.
 - Attendance stops at 100%, each day before averaging. Extra time is mentioned only in summaries.
 - Break, grace, low and peak limits and the idle gap come from `settings`; the idle alert limit from `IDLE_ALERT_MIN` in `.env` (30).
-- Productivity, focus and efficiency are scored by the model (90/75/60/40/20) from the rules in `app/llm/scores.py`. A score is kept until the server restarts. No past average for them, because scores are not stored.
+- Productivity, Focus and Activity Score are calculated by code (`app/metrics/scores.py`) on every request. Limits are in `app/config.py`; `idle_time` and `meeting_idle_max_minutes` are read from `settings`. A part with no data is left out and its weight shared.
+- No scores on leave, holidays or week offs, or below `MIN_SCORE_SHARE`. Imported summary rows (over 1 hour each) get no Focus or Activity Score.
+- A call (mic or camera) without keyboard or mouse counts for up to `meeting_idle_max_minutes` at a stretch.
+- Approved `time_requests` are not counted.
 - Rank is by Work Score: 50% attendance, 30% punctuality, 20% idle control (weights in `app/config.py`). Days that owe no time are left out; week and month average the daily scores.
 - Idle = gaps between work rows of at least `settings.idle_time` minutes. Each active second is counted once.
 - General windows are lunch 12:00-16:00 and tea 16:00-19:00, cut to the shift. A shift has a break only if it covers at least 1 hour of that window (see `app/metrics/windows.py`).
@@ -65,7 +70,7 @@ For each change: `git switch -c feature/name`, commit, `git push -u origin featu
 - No scores below `MIN_SCORE_SHARE` (default 0.25) of the day's required time.
 - Break tip: the 28 days before the report date; at least 5 days needed.
 - Week, month and rank count only days that have activity.
-- Each activity title is labelled Work or Non-work; unclear ones count as Work. Every Non-work title is listed with its time. Empty browser tabs are always Work. No extra tables or databases are needed.
+- Each activity title is labelled Work or Non-work; unclear ones count as Work. Every Non-work title is listed with its time. Empty browser tabs are always Work. Labels come from: your correction, a code rule, a saved title, a near match (keyword and semantic similarity both 0.9 or more), then the model. They are saved in `data/labels_v2.sqlite`; the company database is only read. Fix a wrong label with `scripts/correct_label.py`.
 
 ## Before others use it
 No login yet: keep it on 127.0.0.1. Add access control and limit database grants first.
